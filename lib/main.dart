@@ -15,39 +15,46 @@ import 'package:vellum/src/rust/frb_generated.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await RustLib.init();
+  try {
+    await RustLib.init();
 
-  final docsDir = await getApplicationDocumentsDirectory();
-  final unpacked = await OfflineAssetUnpacker.ensureUnpacked();
+    final docsDir = await getApplicationDocumentsDirectory();
+    final unpacked = await OfflineAssetUnpacker.ensureUnpacked();
 
-  await Future.wait([
-    rust_lib.initLibraryDb(dbPath: p.join(docsDir.path, 'vellum_library.db')),
-    if (unpacked.dictDbPath != null)
-      rust_dict.initOfflineDictionary(dictDbPath: unpacked.dictDbPath!),
-    if (unpacked.dehyphenFstPath != null)
-      rust_engine.initDehyphenDictionary(fstZstPath: unpacked.dehyphenFstPath!),
-  ]);
+    await Future.wait([
+      rust_lib.initLibraryDb(dbPath: p.join(docsDir.path, 'vellum_library.db')),
+      if (unpacked.dictDbPath != null)
+        rust_dict.initOfflineDictionary(dictDbPath: unpacked.dictDbPath!),
+      if (unpacked.dehyphenFstPath != null)
+        rust_engine.initDehyphenDictionary(
+          fstZstPath: unpacked.dehyphenFstPath!,
+        ),
+    ]);
 
-  runApp(
-    ProviderScope(
-      overrides: [
-        pendingOcrHookProvider.overrideWith((ref) {
-          final coordinator = ref.read(ocrCoordinatorProvider);
-          return (bookId, booksRootDir, pages) {
-            coordinator.runProgressiveOcr(
-              bookId: bookId,
-              booksRootDir: booksRootDir,
-              pendingOcrPages: pages,
-              onBatchCommitted: () {
-                ref.read(libraryControllerProvider.notifier).refreshBooks();
-              },
-            );
-          };
-        }),
-      ],
-      child: const VellumApp(),
-    ),
-  );
+    runApp(
+      ProviderScope(
+        overrides: [
+          pendingOcrHookProvider.overrideWith((ref) {
+            final coordinator = ref.read(ocrCoordinatorProvider);
+            return (bookId, booksRootDir, pages) {
+              coordinator.runProgressiveOcr(
+                bookId: bookId,
+                booksRootDir: booksRootDir,
+                pendingOcrPages: pages,
+                onBatchCommitted: () {
+                  ref.read(libraryControllerProvider.notifier).refreshBooks();
+                },
+              );
+            };
+          }),
+        ],
+        child: const VellumApp(),
+      ),
+    );
+  } catch (err, st) {
+    debugPrint('Vellum startup failed: $err\n$st');
+    runApp(_StartupErrorApp(error: err));
+  }
 }
 
 class VellumApp extends ConsumerWidget {
@@ -69,6 +76,56 @@ class VellumApp extends ConsumerWidget {
         useMaterial3: true,
       ),
       home: const ShareIntentWrapper(child: BookshelfLibraryScreen()),
+    );
+  }
+}
+
+class _StartupErrorApp extends StatelessWidget {
+  final Object error;
+  const _StartupErrorApp({required this.error});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        backgroundColor: const Color(0xFFF6F1E7),
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 48,
+                    color: Color(0xFF9E3B33),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Vellum failed to initialize',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF2B2118),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '$error',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF5C4D3C),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
