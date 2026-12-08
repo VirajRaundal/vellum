@@ -193,6 +193,12 @@ class ReaderState {
   }
 }
 
+Future<BookManifest> _decodeManifestInIsolate(String rawJson) =>
+    Isolate.run(() => BookManifest.fromJsonString(rawJson));
+
+Future<ChapterDoc> _decodeChapterInIsolate(String rawJson) =>
+    Isolate.run(() => ChapterDoc.fromJsonString(rawJson));
+
 final readerControllerProvider = AutoDisposeAsyncNotifierProviderFamily<
     ReaderController, ReaderState, ReaderOpenArgs>(
   ReaderController.new,
@@ -218,8 +224,7 @@ class ReaderController
     final bookDir = p.join(docsDir.path, 'books', arg.bookId);
     final manifestJson =
         await File(p.join(bookDir, 'manifest.json')).readAsString();
-    final manifest =
-        await Isolate.run(() => BookManifest.fromJsonString(manifestJson));
+    final manifest = await _decodeManifestInIsolate(manifestJson);
 
     ReadingAnchor startAnchor = arg.initialAnchor ??
         const ReadingAnchor(chapterIndex: 0, blockId: 0, utf16Offset: 0);
@@ -582,8 +587,7 @@ class ReaderController
 
     final manifestJson =
         await File(p.join(current.bookDir, 'manifest.json')).readAsString();
-    final freshManifest =
-        await Isolate.run(() => BookManifest.fromJsonString(manifestJson));
+    final freshManifest = await _decodeManifestInIsolate(manifestJson);
 
     var remappedAnchor = current.currentAnchor;
     try {
@@ -886,13 +890,15 @@ class ReaderController
     required Size viewportSize,
     required int generation,
   }) async {
-    final fileName = chapterIndex < manifest.chapters.length
+    final relPath = chapterIndex < manifest.chapters.length
         ? manifest.chapters[chapterIndex].fileName
-        : 'ch_${chapterIndex.toString().padLeft(4, '0')}.json';
-    final rawJson =
-        await File(p.join(bookDir, 'chapters', fileName)).readAsString();
-    final chapter =
-        await Isolate.run(() => ChapterDoc.fromJsonString(rawJson));
+        : 'chapters/ch_${(chapterIndex + 1).toString().padLeft(4, '0')}.json';
+    final chapterPath =
+        relPath.startsWith('chapters/') || relPath.startsWith('chapters\\')
+            ? p.join(bookDir, relPath)
+            : p.join(bookDir, 'chapters', relPath);
+    final rawJson = await File(chapterPath).readAsString();
+    final chapter = await _decodeChapterInIsolate(rawJson);
     final raw = await _loadRawAnnotations(bookId, chapterIndex);
     final highlights = _expandHighlights(
       chapter,
