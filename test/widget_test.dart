@@ -1,30 +1,29 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:vellum/main.dart';
+import 'package:vellum/src/core/theme/reader_theme.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('VellumApp renders ready shell with default sepia theme', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const ProviderScope(child: VellumApp()));
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.text('Vellum Core Ready'), findsOneWidget);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(VellumApp)),
+    );
+    expect(container.read(typographyProvider).themeId, VellumThemeId.sepia);
+    expect(container.read(typographyProvider).palette.isDark, isFalse);
+
+    container.read(typographyProvider.notifier).setTheme(VellumThemeId.oled);
     await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(container.read(typographyProvider).palette.isDark, isTrue);
+    expect(
+      container.read(typographyProvider).palette.background,
+      const Color(0xFF000000),
+    );
   });
 }
