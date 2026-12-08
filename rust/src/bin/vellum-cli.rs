@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use vellum_core::backend::pdfium::get_pdfium;
 use vellum_core::backend::pdfium_extract::extract_raw_page_from_pdfium;
+use vellum_core::export::epub::{export_book_to_epub, EpubImagePolicy};
 use vellum_core::model::{
     NormRect, OutlineEntry, ReflowConfig, SemanticBlock, SplitStrategyUsed,
 };
@@ -30,7 +31,7 @@ struct Cli {
     #[arg(short, long)]
     out_dir: Option<PathBuf>,
 
-    /// Export a standalone EPUB 3 archive (wired in Prompt 11)
+    /// Export a standalone EPUB 3 archive
     #[arg(long, default_value_t = false)]
     epub: bool,
 
@@ -223,6 +224,9 @@ fn main() -> Result<()> {
         &ChapterSplitConfig::default(),
     );
     let stage5_dur = t_s5.elapsed();
+    let disk_dur: Duration;
+    let epub_dur: Option<Duration>;
+    let epub_info: Option<(PathBuf, u64)>;
 
     // 8. Emit Canonical Bundle to Disk
     let t_disk = Instant::now();
@@ -236,7 +240,24 @@ fn main() -> Result<()> {
         out_dir.join("manifest.json"),
         serde_json::to_string_pretty(&compiled.manifest)?,
     )?;
-    let disk_dur = t_disk.elapsed();
+    disk_dur = t_disk.elapsed();
+
+    if cli.epub {
+        let t_epub = Instant::now();
+        let policy = if cli.modern_webp {
+            EpubImagePolicy::ModernWebp
+        } else {
+            EpubImagePolicy::UniversalCompatible
+        };
+        let epub_path = out_dir.join(format!("{book_slug}.epub"));
+        export_book_to_epub(&out_dir, &epub_path, policy)?;
+        let size_bytes = fs::metadata(&epub_path)?.len();
+        epub_dur = Some(t_epub.elapsed());
+        epub_info = Some((epub_path, size_bytes));
+    } else {
+        epub_dur = None;
+        epub_info = None;
+    }
 
     let timings = StageTimings {
         open_and_outline: t_open_outline,
@@ -247,7 +268,7 @@ fn main() -> Result<()> {
         stage4_stitch: stage4_dur,
         stage5_chapters: stage5_dur,
         disk_write: disk_dur,
-        epub_export: None,
+        epub_export: epub_dur,
     };
 
     print_report(
@@ -263,7 +284,7 @@ fn main() -> Result<()> {
         multi_col_pages,
         low_text_pages,
         outline.len(),
-        None,
+        epub_info.as_ref(),
     );
 
     if cli.preview_blocks > 0 {
@@ -470,11 +491,12 @@ fn print_report(
         ms(timings.disk_write),
         ms(total_wall)
     );
-    if let Some((path, size_bytes)) = epub_info {
+    if let (Some((path, size_bytes)), Some(ed)) = (epub_info, timings.epub_export) {
         println!(
-            "  EPUB Path    : {} ({:.1} KB)",
+            "  EPUB Path    : {} ({:.1} KB in {:.1} ms)",
             path.display(),
-            *size_bytes as f64 / 1024.0
+            *size_bytes as f64 / 1024.0,
+            ms(ed)
         );
     }
     println!("======================================================================\n");
