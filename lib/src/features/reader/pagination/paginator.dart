@@ -218,6 +218,8 @@ class ChapterPaginator {
   final double viewportWidth;
   final double viewportHeight;
   final double verticalPadding;
+  final double? topPadding;
+  final double? bottomPadding;
   final TextPainterPool? painterPool;
 
   const ChapterPaginator({
@@ -225,11 +227,17 @@ class ChapterPaginator {
     required this.viewportWidth,
     required this.viewportHeight,
     this.verticalPadding = 0.0,
+    this.topPadding,
+    this.bottomPadding,
     this.painterPool,
   });
 
+  double get effectiveTopPadding => topPadding ?? verticalPadding;
+  double get effectiveBottomPadding => bottomPadding ?? verticalPadding;
+
   double get contentHeight =>
-      (viewportHeight - (verticalPadding * 2)).clamp(48.0, double.infinity);
+      (viewportHeight - effectiveTopPadding - effectiveBottomPadding)
+          .clamp(48.0, double.infinity);
 
   /// Paginates [chapter] incrementally on the UI isolate, yielding progressive
   /// page snapshots approximately every 2.5ms to sustain 120fps responsiveness.
@@ -299,7 +307,7 @@ class ChapterPaginator {
         currentElements.add(
           VisualBlockSlice(
             blockId: block.id,
-            yOffset: verticalPadding + cursorY,
+            yOffset: effectiveTopPadding + cursorY,
             height: height,
             insetLeft: insetLeft,
             block: block,
@@ -335,7 +343,7 @@ class ChapterPaginator {
           currentElements.add(
             TextBlockSlice(
               blockId: block.id,
-              yOffset: verticalPadding + cursorY,
+              yOffset: effectiveTopPadding + cursorY,
               height: h,
               clipTop: 0.0,
               clipBottom: h,
@@ -398,7 +406,7 @@ class ChapterPaginator {
             currentElements.add(
               TextBlockSlice(
                 blockId: block.id,
-                yOffset: verticalPadding + cursorY,
+                yOffset: effectiveTopPadding + cursorY,
                 height: sliceHeight,
                 clipTop: clipTop,
                 clipBottom: clipBottom,
@@ -577,6 +585,7 @@ class AnchorPreviewViewport extends StatefulWidget {
   final TypographySettings settings;
   final double width;
   final double height;
+  final double topPadding;
   final int maxPreviewBlocks;
 
   const AnchorPreviewViewport({
@@ -586,6 +595,7 @@ class AnchorPreviewViewport extends StatefulWidget {
     required this.settings,
     required this.width,
     required this.height,
+    this.topPadding = 12.0,
     this.maxPreviewBlocks = 6,
   });
 
@@ -636,7 +646,7 @@ class _AnchorPreviewViewportState extends State<AnchorPreviewViewport> {
     if (startIdx < 0) startIdx = 0;
 
     final endIdx = math.min(blocks.length, startIdx + widget.maxPreviewBlocks);
-    var cursorY = 12.0;
+    var cursorY = widget.topPadding;
 
     for (var i = startIdx; i < endIdx && cursorY < widget.height; i++) {
       final block = blocks[i];

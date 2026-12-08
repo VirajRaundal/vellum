@@ -20,11 +20,13 @@ class ReaderOpenArgs {
   final String bookId;
   final ReadingAnchor? initialAnchor;
   final Size initialViewportSize;
+  final EdgeInsets initialContentInsets;
 
   const ReaderOpenArgs({
     required this.bookId,
     this.initialAnchor,
     this.initialViewportSize = const Size(390, 844),
+    this.initialContentInsets = const EdgeInsets.fromLTRB(0, 64, 0, 88),
   });
 
   @override
@@ -95,6 +97,7 @@ class ReaderState {
   final bool isScrubbingTypography;
   final ReadingAnchor? lockedPreviewAnchor;
   final Size viewportSize;
+  final EdgeInsets contentInsets;
 
   const ReaderState({
     required this.manifest,
@@ -111,6 +114,7 @@ class ReaderState {
     required this.isScrubbingTypography,
     required this.lockedPreviewAnchor,
     required this.viewportSize,
+    this.contentInsets = const EdgeInsets.fromLTRB(0, 64, 0, 88),
   });
 
   VirtualPageRef? get currentPageRef =>
@@ -169,6 +173,7 @@ class ReaderState {
     ReadingAnchor? lockedPreviewAnchor,
     bool clearLockedAnchor = false,
     Size? viewportSize,
+    EdgeInsets? contentInsets,
   }) {
     return ReaderState(
       manifest: manifest ?? this.manifest,
@@ -189,6 +194,7 @@ class ReaderState {
           ? null
           : (lockedPreviewAnchor ?? this.lockedPreviewAnchor),
       viewportSize: viewportSize ?? this.viewportSize,
+      contentInsets: contentInsets ?? this.contentInsets,
     );
   }
 }
@@ -251,6 +257,7 @@ class ReaderController
 
     final typography = ref.read(typographyProvider);
     final viewportSize = arg.initialViewportSize;
+    final contentInsets = arg.initialContentInsets;
     final currentEntry = await _loadAndPaginateChapter(
       bookId: arg.bookId,
       bookDir: bookDir,
@@ -258,6 +265,7 @@ class ReaderController
       chapterIndex: targetChapter,
       typography: typography,
       viewportSize: viewportSize,
+      contentInsets: contentInsets,
       generation: _generation,
     );
 
@@ -284,6 +292,7 @@ class ReaderController
       isScrubbingTypography: false,
       lockedPreviewAnchor: null,
       viewportSize: viewportSize,
+      contentInsets: contentInsets,
     );
   }
 
@@ -341,6 +350,7 @@ class ReaderController
         chapterIndex: settledChapter,
         typography: current.committedTypography,
         viewportSize: current.viewportSize,
+        contentInsets: current.contentInsets,
         generation: _generation,
       );
     }
@@ -400,6 +410,7 @@ class ReaderController
       chapterIndex: chapterIdx,
       typography: current.committedTypography,
       viewportSize: current.viewportSize,
+      contentInsets: current.contentInsets,
       generation: gen,
     );
     if (gen != _generation) return current.currentVirtualIndex;
@@ -508,6 +519,7 @@ class ReaderController
       highlights: current.currentChapter.highlights,
       typography: next,
       viewportSize: current.viewportSize,
+      contentInsets: current.contentInsets,
       generation: gen,
     );
     if (gen != _generation) return null;
@@ -536,12 +548,17 @@ class ReaderController
     return targetIdx;
   }
 
-  /// Handles viewport size changes (e.g. device rotation) cleanly.
-  Future<int?> updateViewportSize(Size size) async {
+  /// Handles viewport size or safe-area inset changes cleanly.
+  Future<int?> updateViewportSize(Size size, [EdgeInsets? insets]) async {
     final current = state.valueOrNull;
     if (current == null || size.width <= 0 || size.height <= 0) return null;
-    if ((current.viewportSize.width - size.width).abs() < 1.0 &&
-        (current.viewportSize.height - size.height).abs() < 1.0) {
+    final nextInsets = insets ?? current.contentInsets;
+    final sizeSame = (current.viewportSize.width - size.width).abs() < 1.0 &&
+        (current.viewportSize.height - size.height).abs() < 1.0;
+    final insetsSame =
+        (current.contentInsets.top - nextInsets.top).abs() < 1.0 &&
+            (current.contentInsets.bottom - nextInsets.bottom).abs() < 1.0;
+    if (sizeSame && insetsSame) {
       return null;
     }
 
@@ -555,6 +572,7 @@ class ReaderController
       highlights: current.currentChapter.highlights,
       typography: current.committedTypography,
       viewportSize: size,
+      contentInsets: nextInsets,
       generation: gen,
     );
     if (gen != _generation) return null;
@@ -566,6 +584,7 @@ class ReaderController
     state = AsyncData(
       current.copyWith(
         viewportSize: size,
+        contentInsets: nextInsets,
         clearPrev: true,
         currentChapter: repaginated,
         clearNext: true,
@@ -619,6 +638,7 @@ class ReaderController
       chapterIndex: targetChapter,
       typography: current.committedTypography,
       viewportSize: current.viewportSize,
+      contentInsets: current.contentInsets,
       generation: gen,
     );
     if (gen != _generation) return current.currentVirtualIndex;
@@ -820,6 +840,7 @@ class ReaderController
         chapterIndex: anchorChapter - 1,
         typography: updated.committedTypography,
         viewportSize: updated.viewportSize,
+        contentInsets: updated.contentInsets,
         generation: gen,
       );
       if (gen != _generation) return;
@@ -846,6 +867,7 @@ class ReaderController
         chapterIndex: anchorChapter + 1,
         typography: updated.committedTypography,
         viewportSize: updated.viewportSize,
+        contentInsets: updated.contentInsets,
         generation: gen,
       );
       if (gen != _generation) return;
@@ -888,6 +910,7 @@ class ReaderController
     required int chapterIndex,
     required TypographySettings typography,
     required Size viewportSize,
+    EdgeInsets contentInsets = const EdgeInsets.fromLTRB(0, 64, 0, 88),
     required int generation,
   }) async {
     final relPath = chapterIndex < manifest.chapters.length
@@ -912,6 +935,7 @@ class ReaderController
       highlights: highlights,
       typography: typography,
       viewportSize: viewportSize,
+      contentInsets: contentInsets,
       generation: generation,
     );
   }
@@ -922,13 +946,15 @@ class ReaderController
     required List<HighlightRange> highlights,
     required TypographySettings typography,
     required Size viewportSize,
+    EdgeInsets contentInsets = const EdgeInsets.fromLTRB(0, 64, 0, 88),
     required int generation,
   }) async {
     final paginator = ChapterPaginator(
       settings: typography,
       viewportWidth: viewportSize.width,
       viewportHeight: viewportSize.height,
-      verticalPadding: 28.0,
+      topPadding: contentInsets.top,
+      bottomPadding: contentInsets.bottom,
       painterPool: painterPool,
     );
     var latestPages = const <PageSlice>[];

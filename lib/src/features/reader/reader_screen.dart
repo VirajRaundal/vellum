@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -49,6 +50,23 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
   bool _initializedOpenArgs = false;
   ActiveTextSelection? _activeSelection;
 
+  static const double _minTopReadingMargin = 56.0;
+  static const double _minBottomNavReserve = 48.0;
+  static const double _footerContentClearance = 40.0;
+
+  EdgeInsets _computeReaderInsets(BuildContext context) {
+    final viewPad = MediaQuery.viewPaddingOf(context);
+    final topMargin = math.max(_minTopReadingMargin, viewPad.top + 18.0);
+    final bottomFooterBase =
+        math.max(_minBottomNavReserve, viewPad.bottom + 8.0);
+    return EdgeInsets.fromLTRB(
+      0,
+      topMargin,
+      0,
+      bottomFooterBase + _footerContentClearance,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -69,6 +87,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
         bookId: widget.bookId,
         initialAnchor: widget.initialAnchor,
         initialViewportSize: size,
+        initialContentInsets: _computeReaderInsets(context),
       );
       _initializedOpenArgs = true;
     }
@@ -510,9 +529,15 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                 if (!mounted) return;
                 final notifier =
                     ref.read(readerControllerProvider(_openArgs).notifier);
+                final latestInsets = _computeReaderInsets(context);
                 if ((state.viewportSize.width - size.width).abs() > 1.0 ||
-                    (state.viewportSize.height - size.height).abs() > 1.0) {
-                  notifier.updateViewportSize(size).then((rebased) {
+                    (state.viewportSize.height - size.height).abs() > 1.0 ||
+                    (state.contentInsets.top - latestInsets.top).abs() > 1.0 ||
+                    (state.contentInsets.bottom - latestInsets.bottom).abs() >
+                        1.0) {
+                  notifier
+                      .updateViewportSize(size, latestInsets)
+                      .then((rebased) {
                     if (rebased != null && mounted) {
                       _syncPageController(rebased);
                     }
@@ -582,12 +607,13 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                     Positioned(
                       left: state.committedTypography.horizontalMargin,
                       right: state.committedTypography.horizontalMargin,
-                      bottom: 4,
-                      child: SafeArea(
-                        top: false,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
+                      bottom: math.max(
+                        8.0,
+                        state.contentInsets.bottom - _footerContentClearance,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
                             IgnorePointer(
                               child: Text(
                                 '${state.minutesLeftInChapter} min left in chapter',
@@ -658,7 +684,6 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                           ],
                         ),
                       ),
-                    ),
 
                   // 120fps Anchor-Locked live preview during Reflow slider drag
                   if (state.isScrubbingTypography &&
@@ -671,6 +696,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                           settings: state.livePreviewTypography,
                           width: size.width,
                           height: size.height,
+                          topPadding: state.contentInsets.top,
                         ),
                       ),
                     ),
@@ -935,11 +961,14 @@ class _FloatingGlassHud extends StatelessWidget {
               duration: const Duration(milliseconds: 180),
               child: IgnorePointer(
                 ignoring: !visible,
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                    child: ClipRRect(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    math.max(12.0, MediaQuery.viewPaddingOf(context).top + 6.0),
+                    12,
+                    0,
+                  ),
+                  child: ClipRRect(
                       borderRadius: BorderRadius.circular(18),
                       child: BackdropFilter(
                         filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
@@ -1023,7 +1052,6 @@ class _FloatingGlassHud extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
               ),
             ),
           ),
@@ -1043,11 +1071,17 @@ class _FloatingGlassHud extends StatelessWidget {
               duration: const Duration(milliseconds: 180),
               child: IgnorePointer(
                 ignoring: !visible,
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 46),
-                    child: ClipRRect(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    0,
+                    12,
+                    math.max(
+                      48.0,
+                      state.contentInsets.bottom - 2.0,
+                    ),
+                  ),
+                  child: ClipRRect(
                       borderRadius: BorderRadius.circular(18),
                       child: BackdropFilter(
                         filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
@@ -1095,7 +1129,6 @@ class _FloatingGlassHud extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
               ),
             ),
           ),
