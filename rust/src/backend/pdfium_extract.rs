@@ -4,10 +4,21 @@ use crate::model::{
 };
 use anyhow::Result;
 use pdfium_render::prelude::*;
+use std::collections::HashMap;
+
+pub type ImageBlankCache = HashMap<(u32, u32, usize, u64), bool>;
 
 pub fn extract_raw_page_from_pdfium(pdf_path: &str, page_index: u32) -> Result<RawPage> {
     let pdfium = get_pdfium()?;
     let document = pdfium.load_pdf_from_file(pdf_path, None)?;
+    extract_raw_page_from_document(&document, page_index, None)
+}
+
+pub fn extract_raw_page_from_document(
+    document: &PdfDocument,
+    page_index: u32,
+    mut blank_cache: Option<&mut ImageBlankCache>,
+) -> Result<RawPage> {
     let page = document.pages().get(page_index as PdfPageIndex)?;
 
     let width_pt = page.width().value.max(1.0);
@@ -101,11 +112,21 @@ pub fn extract_raw_page_from_pdfium(pdf_path: &str, page_index: u32) -> Result<R
         if let Some(img_obj) = obj.as_image_object() {
             if let Ok(quad) = obj.bounds() {
                 let norm = pdf_rect_to_norm(quad.to_rect(), width_pt, height_pt);
+                let pixel_width = img_obj.width().map(|v| v as u32).unwrap_or(0);
+                let pixel_height = img_obj.height().map(|v| v as u32).unwrap_or(0);
+                if is_blank_background_image(
+                    img_obj,
+                    pixel_width,
+                    pixel_height,
+                    blank_cache.as_deref_mut(),
+                ) {
+                    continue;
+                }
                 max_image_coverage = max_image_coverage.max(norm.area());
                 images.push(RawImageObj {
                     rect: norm,
-                    pixel_width: img_obj.width().map(|v| v as u32).unwrap_or(0),
-                    pixel_height: img_obj.height().map(|v| v as u32).unwrap_or(0),
+                    pixel_width,
+                    pixel_height,
                 });
             }
         } else if let Some(path_obj) = obj.as_path_object() {
@@ -166,4 +187,86 @@ fn is_known_mono_font(name: &str) -> bool {
         || lc.contains("fira")
         || lc.contains("inconsolata")
         || lc.contains("cmtt")
+}
+
+fn is_blank_background_image(
+    img_obj: &PdfPageImageObject,
+    pixel_w: u32,
+    pixel_h: u32,
+    cache: Option<&mut ImageBlankCache>,
+) -> bool {
+    let raw_data = match img_obj.get_raw_image_data() {
+        Ok(data) if !data.is_empty() => data,
+        _ => return false,
+    };
+    let key = (pixel_w, pixel_h, raw_data.len(), sample_fnv1a(&raw_data));
+    if let Some(c) = cache.as_ref() {
+        if let Some(&cached) = c.get(&key) {
+            return cached;
+        }
+    }
+
+    let is_blank = img_obj
+        .get_raw_bitmap()
+        .ok()
+        .map(|bmp| is_bitmap_uniform_blank(&bmp.as_rgba_bytes()))
+        .unwrap_or(false);
+
+    if let Some(c) = cache {
+        c.insert(key, is_blank);
+    }
+    is_blank
+}
+
+fn is_bitmap_uniform_blank(rgba: &[u8]) -> bool {
+    let total_pixels = rgba.len() / 4;
+    if total_pixels == 0 {
+        return true;
+    }
+    let step = (total_pixels / 64).max(1);
+    let mut min_r = 255u8;
+    let mut min_g = 255u8;
+    let mut min_b = 255u8;
+    let mut min_a = 255u8;
+    let mut max_r = 0u8;
+    let mut max_g = 0u8;
+    let mut max_b = 0u8;
+    let mut max_a = 0u8;
+
+    let mut p = 0usize;
+    while p < total_pixels {
+        let i = p * 4;
+        let (r, g, b, a) = (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]);
+        min_r = min_r.min(r);
+        min_g = min_g.min(g);
+        min_b = min_b.min(b);
+        min_a = min_a.min(a);
+        max_r = max_r.max(r);
+        max_g = max_g.max(g);
+        max_b = max_b.max(b);
+        max_a = max_a.max(a);
+        p += step;
+    }
+
+    let uniform = (max_r - min_r) <= 6
+        && (max_g - min_g) <= 6
+        && (max_b - min_b) <= 6
+        && (max_a - min_a) <= 6;
+    if !uniform {
+        return false;
+    }
+    max_a <= 8 || (min_r >= 235 && min_g >= 235 && min_b >= 235)
+}
+
+fn sample_fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let step = (bytes.len() / 128).max(1);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        h ^= bytes[i] as u64;
+        h = h.wrapping_mul(0x100000001b3);
+        i += step;
+    }
+    h ^= (bytes.len() as u64).wrapping_mul(0x9e3779b97f4a7c15);
+    h
 }

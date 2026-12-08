@@ -122,7 +122,7 @@ fn compute_triage_metrics(
             mutated_words += 1;
         }
 
-        if chars.iter().all(|c| c.is_ascii_alphabetic()) {
+        if dict.is_available() && chars.iter().all(|c| c.is_ascii_alphabetic()) {
             dict_candidates += 1;
             if dict.contains_word(&tok.to_ascii_lowercase()) {
                 dict_hits += 1;
@@ -135,7 +135,7 @@ fn compute_triage_metrics(
         bad_glyph_ratio: bad_glyphs as f32 / non_ws.len().max(1) as f32,
         mid_word_mutation_ratio: mutated_words as f32 / total_words.max(1) as f32,
         vowel_ratio: latin_vowels as f32 / latin_letters.max(1) as f32,
-        dict_hit_ratio: if dict_candidates >= 20 {
+        dict_hit_ratio: if dict.is_available() && dict_candidates >= 20 {
             Some(dict_hits as f32 / dict_candidates as f32)
         } else {
             None
@@ -217,6 +217,21 @@ mod tests {
         assert_eq!(
             classify_page(&[make_span(&shifted, true)], 0.90, true, &dict),
             PageTriage::LowQualityEmbeddedOcr
+        );
+
+        // 5. Unavailable FST dictionary must not mark clean digital text corrupted
+        struct UnavailableDict;
+        impl WordDictionary for UnavailableDict {
+            fn is_available(&self) -> bool {
+                false
+            }
+            fn contains_word(&self, _: &str) -> bool {
+                false
+            }
+        }
+        assert_eq!(
+            classify_page(&[make_span(clean_text, false)], 0.0, false, &UnavailableDict),
+            PageTriage::DigitalClean
         );
     }
 }

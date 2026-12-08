@@ -32,6 +32,10 @@ static DEHYPHEN_FST: OnceLock<fst::Set<Vec<u8>>> = OnceLock::new();
 pub struct FstDictWrapper;
 
 impl WordDictionary for FstDictWrapper {
+    fn is_available(&self) -> bool {
+        DEHYPHEN_FST.get().is_some()
+    }
+
     fn contains_word(&self, lower_word: &str) -> bool {
         DEHYPHEN_FST
             .get()

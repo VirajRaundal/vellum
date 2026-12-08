@@ -1,6 +1,6 @@
 use crate::api::library::try_get_library_db;
 use crate::backend::pdfium::get_pdfium;
-use crate::backend::pdfium_extract::extract_raw_page_from_pdfium;
+use crate::backend::pdfium_extract::{extract_raw_page_from_document, ImageBlankCache};
 use crate::frb_generated::StreamSink;
 use crate::model::{OutlineEntry, ReflowConfig};
 use crate::pipeline::compiler::{
@@ -118,7 +118,6 @@ pub fn import_pdf_book(
     }
 
     let has_cover = render_cover_webp_from_doc(&document, &book_dir.join("cover.webp")).is_ok();
-    drop(document);
 
     let _ = sink.add(ImportProgress {
         stage: "extracting".to_string(),
@@ -131,9 +130,10 @@ pub fn import_pdf_book(
     let dict = get_dehyphen_dict();
     let mut pages = Vec::with_capacity(total_pages as usize);
     let mut pending_ocr_pages = Vec::new();
+    let mut blank_cache = ImageBlankCache::new();
 
     for p in 0..total_pages {
-        let raw_page = extract_raw_page_from_pdfium(sandbox_pdf_str, p)?;
+        let raw_page = extract_raw_page_from_document(&document, p, Some(&mut blank_cache))?;
         let only_invisible =
             !raw_page.spans.is_empty() && raw_page.spans.iter().all(|s| s.is_invisible);
         let triage = classify_page(
@@ -162,6 +162,7 @@ pub fn import_pdf_book(
             });
         }
     }
+    drop(document);
 
     let geom = CachedBookGeometry {
         schema_version: 1,

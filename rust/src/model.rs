@@ -414,6 +414,9 @@ pub struct ChapterDoc {
 }
 
 pub trait WordDictionary {
+    fn is_available(&self) -> bool {
+        true
+    }
     fn contains_word(&self, lower_word: &str) -> bool;
 }
 

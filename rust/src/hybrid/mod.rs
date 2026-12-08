@@ -145,7 +145,11 @@ pub fn extract_hybrid_regions_for_page(
     let mut extracted = Vec::with_capacity(regions.len());
     for (idx, mut region) in regions.drain(..).enumerate() {
         let rendered = backend.render_page_region(page.page_index, Some(region.rect), 240)?;
-        let (trimmed, w, h) = trim_white_borders(&rendered.bytes, rendered.width, rendered.height, 8);
+        let (trimmed, w, h, found_foreground) =
+            trim_white_borders(&rendered.bytes, rendered.width, rendered.height, 8);
+        if !found_foreground {
+            continue;
+        }
         region.invert_in_dark_mode = should_invert_in_dark_mode(&trimmed, w, h, region.kind);
 
         let rel_path = format!("assets/fig_p{}_{idx}.webp", page.page_index);
@@ -558,7 +562,14 @@ fn detect_display_equations(
             score += 0.35;
         }
 
-        if dict_words >= 4 && (dict_hits as f32 / dict_words as f32) >= 0.55 {
+        let dict_prose = if dict.is_available() {
+            dict_words >= 4 && (dict_hits as f32 / dict_words as f32) >= 0.55
+        } else {
+            looks_like_natural_prose(&cluster_spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), 6)
+                && math_font_chars == 0
+                && math_sym_chars == 0
+        };
+        if dict_prose {
             score -= 0.80;
         }
 
@@ -704,8 +715,21 @@ fn detect_figure_clusters(
             }
         }
 
+        // Full-page / tiled-background cluster guard: never turn a page-wide cluster containing text into a screenshot
+        if bbox.width() > 0.85 && bbox.height() > 0.85 && !absorbed_texts.is_empty() {
+            continue;
+        }
+
         // Callout Box Guard: reject clusters with 0 images, <= 4 rectangular paths, and normal body prose
         if img_count == 0 && path_count <= 4 && looks_like_body_prose(&absorbed_texts, dict) {
+            continue;
+        }
+
+        // Tiled/watermarked background image guard: reject large image clusters enclosing dense flowing body prose
+        if img_count > 0
+            && (bbox.area() >= 0.30 || absorbed_texts.len() >= 10)
+            && looks_like_body_prose_with_min(&absorbed_texts, dict, 14)
+        {
             continue;
         }
 
@@ -718,6 +742,17 @@ fn detect_figure_clusters(
 }
 
 fn looks_like_body_prose(texts: &[&str], dict: &dyn WordDictionary) -> bool {
+    looks_like_body_prose_with_min(texts, dict, 8)
+}
+
+fn looks_like_body_prose_with_min(
+    texts: &[&str],
+    dict: &dyn WordDictionary,
+    min_words: usize,
+) -> bool {
+    if !dict.is_available() {
+        return looks_like_natural_prose(texts, min_words);
+    }
     let mut words = 0usize;
     let mut hits = 0usize;
     for t in texts {
@@ -731,7 +766,41 @@ fn looks_like_body_prose(texts: &[&str], dict: &dyn WordDictionary) -> bool {
             }
         }
     }
-    words >= 8 && (hits as f32 / words as f32) >= 0.45
+    words >= min_words && (hits as f32 / words as f32) >= 0.45
+}
+
+fn looks_like_natural_prose(texts: &[&str], min_words: usize) -> bool {
+    let mut alpha_words = 0usize;
+    let mut total_chars = 0usize;
+    let mut alpha_chars = 0usize;
+    let mut vowel_chars = 0usize;
+    for t in texts {
+        for raw in t.split_whitespace() {
+            let trimmed = raw.trim_matches(|c: char| !c.is_alphanumeric());
+            if trimmed.is_empty() {
+                continue;
+            }
+            for ch in trimmed.chars() {
+                total_chars += 1;
+                if ch.is_alphabetic() {
+                    alpha_chars += 1;
+                    if matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y') {
+                        vowel_chars += 1;
+                    }
+                }
+            }
+            let clean = raw.trim_matches(|c: char| !c.is_alphabetic());
+            if clean.chars().count() >= 3 && clean.chars().all(|c| c.is_alphabetic()) {
+                alpha_words += 1;
+            }
+        }
+    }
+    if alpha_words < min_words || alpha_chars == 0 || total_chars == 0 {
+        return false;
+    }
+    let alpha_ratio = alpha_chars as f32 / total_chars as f32;
+    let vowel_ratio = vowel_chars as f32 / alpha_chars as f32;
+    alpha_ratio >= 0.75 && (0.20..=0.60).contains(&vowel_ratio)
 }
 
 fn pair_captions(spans: &[RawTextSpan], claimed: &mut [bool], regions: &mut [HybridRegion]) {
@@ -827,9 +896,9 @@ fn mark_contained_paths(paths: &[&RawPathObj], container: NormRect, marked: &mut
     }
 }
 
-fn trim_white_borders(rgba: &[u8], width: u32, height: u32, padding: u32) -> (Vec<u8>, u32, u32) {
+fn trim_white_borders(rgba: &[u8], width: u32, height: u32, padding: u32) -> (Vec<u8>, u32, u32, bool) {
     if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
-        return (rgba.to_vec(), width, height);
+        return (rgba.to_vec(), width, height, false);
     }
 
     let mut min_x = width;
@@ -853,7 +922,7 @@ fn trim_white_borders(rgba: &[u8], width: u32, height: u32, padding: u32) -> (Ve
     }
 
     if !found {
-        return (rgba.to_vec(), width, height);
+        return (rgba.to_vec(), width, height, false);
     }
 
     let x0 = min_x.saturating_sub(padding);
@@ -869,7 +938,7 @@ fn trim_white_borders(rgba: &[u8], width: u32, height: u32, padding: u32) -> (Ve
         let row_end = row_start + (out_w * 4) as usize;
         out.extend_from_slice(&rgba[row_start..row_end]);
     }
-    (out, out_w, out_h)
+    (out, out_w, out_h, true)
 }
 
 #[cfg(test)]
@@ -1097,5 +1166,53 @@ mod tests {
 
         fs::remove_dir_all(&test_dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn tiled_background_images_never_turn_book_prose_or_headings_into_screenshots() {
+        struct UnloadedDict;
+        impl WordDictionary for UnloadedDict {
+            fn is_available(&self) -> bool {
+                false
+            }
+            fn contains_word(&self, _: &str) -> bool {
+                false
+            }
+        }
+
+        // Simulate a Quartz/Kindle PDF page with 3x3 tiled white background images
+        // covering [0..1, 0..1], a chapter heading, and body prose paragraphs.
+        let mut tiles = Vec::new();
+        let xs = [(0.0, 0.90), (0.90, 1.0)];
+        let ys = [(0.0, 0.70), (0.70, 1.0)];
+        for (x0, x1) in xs {
+            for (y0, y1) in ys {
+                tiles.push(RawImageObj {
+                    rect: NormRect::new_clamped(x0, y0, x1, y1),
+                    pixel_width: 512,
+                    pixel_height: 512,
+                });
+            }
+        }
+
+        let mut page = RawPage {
+            page_index: 6,
+            width_pt: 612.0,
+            height_pt: 792.0,
+            spans: vec![
+                span("Lispenard Street", 0.30, 0.18, 0.70, 0.22),
+                span("The eleventh apartment had only one closet, but it did have", 0.12, 0.32, 0.88, 0.34),
+                span("a sliding glass door that opened onto a small balcony.", 0.12, 0.35, 0.88, 0.37),
+            ],
+            horizontal_rules: Vec::new(),
+            images: tiles,
+            paths: Vec::new(),
+            max_image_coverage: 0.63,
+            origin: PageOrigin::DigitalPdf,
+        };
+
+        let regions = detect_hybrid_regions(&mut page, &UnloadedDict);
+        assert!(regions.is_empty(), "expected 0 screenshots, got {:?}", regions.len());
+        assert_eq!(page.spans.len(), 3, "all text spans must remain intact for reflow");
     }
 }
