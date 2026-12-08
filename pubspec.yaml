@@ -43,19 +43,20 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/dictionaries/en_dehyphen.fst.zst
-    - assets/dictionaries/vellum_en_dict.db
-
-  fonts:
-    - family: Literata
-      fonts:
-        - asset: assets/fonts/Literata-VariableFont_opsz,wght.ttf
-        - asset: assets/fonts/Literata-Italic-VariableFont_opsz,wght.ttf
-          style: italic
-    - family: Inter
-      fonts:
-        - asset: assets/fonts/Inter-VariableFont_opsz,wght.ttf
-    - family: JetBrainsMono
-      fonts:
-        - asset: assets/fonts/JetBrainsMono-VariableFont_wght.ttf
+  # Uncomment dictionary and font assets once compiled/bundled into assets/:
+  # assets:
+  #   - assets/dictionaries/en_dehyphen.fst.zst
+  #   - assets/dictionaries/vellum_en_dict.db
+  #
+  # fonts:
+  #   - family: Literata
+  #     fonts:
+  #       - asset: assets/fonts/Literata-VariableFont_opsz,wght.ttf
+  #       - asset: assets/fonts/Literata-Italic-VariableFont_opsz,wght.ttf
+  #         style: italic
+  #   - family: Inter
+  #     fonts:
+  #       - asset: assets/fonts/Inter-VariableFont_opsz,wght.ttf
+  #   - family: JetBrainsMono
+  #     fonts:
+  #       - asset: assets/fonts/JetBrainsMono-VariableFont_wght.ttf
