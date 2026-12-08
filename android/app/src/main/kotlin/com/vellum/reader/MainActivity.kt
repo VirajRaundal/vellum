@@ -1,4 +1,4 @@
-package com.vellum.vellum
+package com.vellum.reader
 
 import io.flutter.embedding.android.FlutterActivity
 
