@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:vellum/src/core/storage/asset_unpacker.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
+import 'package:vellum/src/features/library/library_screen.dart';
 import 'package:vellum/src/rust/api/dictionary.dart' as rust_dict;
 import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/api/library.dart' as rust_lib;
@@ -45,8 +46,7 @@ class VellumApp extends ConsumerWidget {
         ),
         useMaterial3: true,
       ),
-      // Replaced with ShareIntentWrapper(child: BookshelfLibraryScreen()) in Prompt 17/18
-      home: const Scaffold(body: Center(child: Text('Vellum Core Ready'))),
+      home: const BookshelfLibraryScreen(),
     );
   }
 }

@@ -153,6 +153,7 @@ class ReaderState {
   }
 
   ReaderState copyWith({
+    BookManifest? manifest,
     int? currentChapterIndex,
     ChapterWindowEntry? prevChapter,
     bool clearPrev = false,
@@ -170,7 +171,7 @@ class ReaderState {
     Size? viewportSize,
   }) {
     return ReaderState(
-      manifest: manifest,
+      manifest: manifest ?? this.manifest,
       bookDir: bookDir,
       currentChapterIndex: currentChapterIndex ?? this.currentChapterIndex,
       prevChapter: clearPrev ? null : (prevChapter ?? this.prevChapter),
@@ -568,6 +569,75 @@ class ReaderController
       ),
     );
     _schedulePrewarmAdjacent(current.currentChapterIndex);
+    return targetIdx;
+  }
+
+  Future<int> reloadAfterReflow() async {
+    final current = state.valueOrNull;
+    if (current == null) return 0;
+
+    final gen = ++_generation;
+    _prewarmTimer?.cancel();
+    painterPool.clear();
+
+    final manifestJson =
+        await File(p.join(current.bookDir, 'manifest.json')).readAsString();
+    final freshManifest =
+        await Isolate.run(() => BookManifest.fromJsonString(manifestJson));
+
+    var remappedAnchor = current.currentAnchor;
+    try {
+      final stored =
+          await rust_lib.getReadingAnchor(bookId: freshManifest.bookId);
+      if (stored != null) {
+        remappedAnchor = ReadingAnchor(
+          chapterIndex: stored.chapterIndex,
+          blockId: stored.blockId,
+          utf16Offset: stored.utf16Offset,
+        );
+      }
+    } catch (_) {}
+
+    final maxChapter = math.max(0, freshManifest.chapters.length - 1);
+    final targetChapter = remappedAnchor.chapterIndex.clamp(0, maxChapter);
+    if (targetChapter != remappedAnchor.chapterIndex) {
+      remappedAnchor = ReadingAnchor(
+        chapterIndex: targetChapter,
+        blockId: 0,
+        utf16Offset: 0,
+      );
+    }
+
+    final entry = await _loadAndPaginateChapter(
+      bookId: freshManifest.bookId,
+      bookDir: current.bookDir,
+      manifest: freshManifest,
+      chapterIndex: targetChapter,
+      typography: current.committedTypography,
+      viewportSize: current.viewportSize,
+      generation: gen,
+    );
+    if (gen != _generation) return current.currentVirtualIndex;
+
+    final targetIdx = findPageForAnchor(entry.pages, remappedAnchor);
+    final virtualPages = _flattenWindow(null, entry, null);
+    if (targetIdx < virtualPages.length) {
+      painterPool.warmPage(virtualPages[targetIdx].slice);
+    }
+
+    state = AsyncData(
+      current.copyWith(
+        manifest: freshManifest,
+        currentChapterIndex: targetChapter,
+        clearPrev: true,
+        currentChapter: entry,
+        clearNext: true,
+        virtualPages: virtualPages,
+        currentVirtualIndex: targetIdx,
+        currentAnchor: remappedAnchor,
+      ),
+    );
+    _schedulePrewarmAdjacent(targetChapter);
     return targetIdx;
   }
 

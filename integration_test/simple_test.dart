@@ -13,6 +13,6 @@ void main() {
   ) async {
     expect(greet(name: 'Tom'), 'Hello, Tom!');
     await tester.pumpWidget(const ProviderScope(child: VellumApp()));
-    expect(find.text('Vellum Core Ready'), findsOneWidget);
+    expect(find.text('Vellum'), findsOneWidget);
   });
 }

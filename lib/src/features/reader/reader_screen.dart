@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:vellum/src/core/theme/reader_theme.dart';
+import 'package:vellum/src/features/library/widgets/global_search_sheet.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
 import 'package:vellum/src/features/reader/pagination/paginator.dart';
 import 'package:vellum/src/features/reader/physics/vellum_page_physics.dart';
@@ -17,6 +18,8 @@ import 'package:vellum/src/features/reader/widgets/reader_gesture_layer.dart';
 import 'package:vellum/src/features/reader/widgets/typography_sheet.dart';
 import 'package:vellum/src/features/reader/widgets/vellum_page_painter.dart';
 import 'package:vellum/src/features/reader/widgets/xray_source_peek_overlay.dart';
+import 'package:vellum/src/features/reflow_studio/models/reflow_config_dto.dart';
+import 'package:vellum/src/features/reflow_studio/reflow_studio_screen.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 class VellumReaderScreen extends ConsumerStatefulWidget {
@@ -256,6 +259,128 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
       totalPages: state.manifest.totalSourcePages,
       highlightAnchors: anchors,
       palette: state.committedTypography.palette,
+    );
+  }
+
+  Future<void> _openInBookSearch(ReaderState state) async {
+    if (widget.onOpenSearch != null) {
+      widget.onOpenSearch!();
+      return;
+    }
+    await showGlobalSearchSheet(
+      context: context,
+      bookIdFilter: state.manifest.bookId,
+      bookTitle: state.manifest.title,
+      palette: state.committedTypography.palette,
+      onSelectHit: (_, anchor) async {
+        final idx = await ref
+            .read(readerControllerProvider(_openArgs).notifier)
+            .jumpToAnchor(anchor);
+        if (mounted) {
+          setState(() => _hudVisible = false);
+          _syncPageController(idx);
+        }
+      },
+    );
+  }
+
+  Future<void> _openTocSheet(ReaderState state) async {
+    if (widget.onOpenToc != null) {
+      widget.onOpenToc!();
+      return;
+    }
+    final palette = state.committedTypography.palette;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.hudSurface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.68,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            children: [
+              Text(
+                'Table of Contents',
+                style: TextStyle(
+                  color: palette.foreground,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              for (final ch in state.manifest.chapters)
+                ListTile(
+                  dense: true,
+                  title: Text(
+                    ch.title,
+                    style: TextStyle(
+                      color: ch.chapterIndex == state.currentChapterIndex
+                          ? palette.accent
+                          : palette.foreground,
+                      fontWeight: ch.chapterIndex == state.currentChapterIndex
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                  ),
+                  trailing: Text(
+                    'p. ${ch.startSourcePage + 1}',
+                    style: TextStyle(
+                      color: palette.mutedForeground,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () async {
+                    Navigator.of(ctx).pop();
+                    final idx = await ref
+                        .read(readerControllerProvider(_openArgs).notifier)
+                        .jumpToAnchor(
+                          ReadingAnchor(
+                            chapterIndex: ch.chapterIndex,
+                            blockId: 0,
+                          ),
+                        );
+                    if (mounted) {
+                      setState(() => _hudVisible = false);
+                      _syncPageController(idx);
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openReflowStudio(ReaderState state) async {
+    final result = await Navigator.of(context).push<ReflowStudioResult>(
+      MaterialPageRoute<ReflowStudioResult>(
+        builder: (_) => ReflowStudioScreen(
+          bookId: state.manifest.bookId,
+          booksRootDir: p.dirname(state.bookDir),
+          pdfPath: p.join(state.bookDir, 'source.pdf'),
+          totalSourcePages: state.manifest.totalSourcePages,
+          initialConfig: ReflowConfigDto.fromJson(state.manifest.reflowConfig),
+          palette: state.committedTypography.palette,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    final newIdx = await ref
+        .read(readerControllerProvider(_openArgs).notifier)
+        .reloadAfterReflow();
+    if (!mounted) return;
+    _syncPageController(newIdx);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Re-reflowed (rev ${result.newRevision}) in ${result.elapsedMs}ms',
+        ),
+      ),
     );
   }
 
@@ -588,8 +713,9 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                     state: state,
                     palette: palette,
                     onBack: () => Navigator.of(context).maybePop(),
-                    onOpenToc: widget.onOpenToc,
-                    onOpenSearch: widget.onOpenSearch,
+                    onOpenToc: () => _openTocSheet(state),
+                    onOpenSearch: () => _openInBookSearch(state),
+                    onOpenReflow: () => _openReflowStudio(state),
                     onOpenXRay: () => _openXRayPeek(state),
                     onOpenTypography: () => _openTypographySheet(state),
                   ),
@@ -719,6 +845,7 @@ class _FloatingGlassHud extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback? onOpenToc;
   final VoidCallback? onOpenSearch;
+  final VoidCallback onOpenReflow;
   final VoidCallback onOpenXRay;
   final VoidCallback onOpenTypography;
 
@@ -729,6 +856,7 @@ class _FloatingGlassHud extends StatelessWidget {
     required this.onBack,
     required this.onOpenToc,
     required this.onOpenSearch,
+    required this.onOpenReflow,
     required this.onOpenXRay,
     required this.onOpenTypography,
   });
@@ -815,6 +943,15 @@ class _FloatingGlassHud extends StatelessWidget {
                                 ),
                                 tooltip: 'Search Book',
                                 onPressed: onOpenSearch,
+                              ),
+                              IconButton(
+                                key: const ValueKey('hud_reflow_btn'),
+                                icon: Icon(
+                                  Icons.tune_rounded,
+                                  color: palette.foreground,
+                                ),
+                                tooltip: 'Reflow Studio',
+                                onPressed: onOpenReflow,
                               ),
                               IconButton(
                                 icon: Icon(
