@@ -4,12 +4,16 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
 import 'package:vellum/src/features/reader/pagination/paginator.dart';
+import 'package:vellum/src/features/reader/selection/selection_resolver.dart';
 import 'package:vellum/src/rust/api/library.dart' as rust_lib;
+import 'package:vellum/src/rust/storage/catalog.dart';
+import 'package:vellum/src/rust/storage/db.dart';
 
 @immutable
 class ReaderOpenArgs {
@@ -47,12 +51,14 @@ class ChapterWindowEntry {
   final ChapterDoc chapter;
   final List<PageSlice> pages;
   final List<HighlightRange> highlights;
+  final List<StoredHighlight> rawAnnotations;
   final bool isComplete;
 
   const ChapterWindowEntry({
     required this.chapter,
     required this.pages,
     required this.highlights,
+    this.rawAnnotations = const [],
     required this.isComplete,
   });
 
@@ -60,12 +66,14 @@ class ChapterWindowEntry {
     ChapterDoc? chapter,
     List<PageSlice>? pages,
     List<HighlightRange>? highlights,
+    List<StoredHighlight>? rawAnnotations,
     bool? isComplete,
   }) {
     return ChapterWindowEntry(
       chapter: chapter ?? this.chapter,
       pages: pages ?? this.pages,
       highlights: highlights ?? this.highlights,
+      rawAnnotations: rawAnnotations ?? this.rawAnnotations,
       isComplete: isComplete ?? this.isComplete,
     );
   }
@@ -490,6 +498,7 @@ class ReaderController
 
     final repaginated = await _paginateChapter(
       chapter: current.currentChapter.chapter,
+      rawAnnotations: current.currentChapter.rawAnnotations,
       highlights: current.currentChapter.highlights,
       typography: next,
       viewportSize: current.viewportSize,
@@ -536,6 +545,7 @@ class ReaderController
 
     final repaginated = await _paginateChapter(
       chapter: current.currentChapter.chapter,
+      rawAnnotations: current.currentChapter.rawAnnotations,
       highlights: current.currentChapter.highlights,
       typography: current.committedTypography,
       viewportSize: size,
@@ -564,12 +574,19 @@ class ReaderController
   Future<void> reloadCurrentChapterHighlights() async {
     final current = state.valueOrNull;
     if (current == null) return;
-    final highlights = await _loadHighlights(
+    final raw = await _loadRawAnnotations(
       current.manifest.bookId,
       current.currentChapterIndex,
     );
-    final updatedCurrent =
-        current.currentChapter.copyWith(highlights: highlights);
+    final highlights = _expandHighlights(
+      current.currentChapter.chapter,
+      raw,
+      current.committedTypography.palette.isDark,
+    );
+    final updatedCurrent = current.currentChapter.copyWith(
+      rawAnnotations: raw,
+      highlights: highlights,
+    );
     final flattened = _flattenWindow(
       current.prevChapter,
       updatedCurrent,
@@ -581,6 +598,126 @@ class ReaderController
         virtualPages: flattened,
       ),
     );
+  }
+
+  /// Saves or updates a highlight (including optional Markdown note) with
+  /// immediate 1-frame in-memory state update and Rust SQLite persistence.
+  Future<void> saveHighlightAnnotation({
+    required ActiveTextSelection selection,
+    required HighlightColorToken color,
+    String? noteMarkdown,
+  }) async {
+    final current = state.valueOrNull;
+    if (current == null) return;
+    final norm = selection.normalized;
+    final payload = SelectionResolver.extractPayload(
+      selection: norm,
+      chapter: current.currentChapter.chapter,
+    );
+    if (payload.quotedText.isEmpty) return;
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final annotationId = norm.existingAnnotationId ??
+        'hl_${current.currentChapterIndex}_${norm.start.blockId}_${norm.start.utf16Offset}_$nowMs';
+
+    final newStored = StoredHighlight(
+      annotationId: annotationId,
+      bookId: current.manifest.bookId,
+      kind: AnnotationKind.highlight,
+      chapterIndex: current.currentChapterIndex,
+      startBlockId: norm.start.blockId,
+      startUtf16: norm.start.utf16Offset,
+      endBlockId: norm.end.blockId,
+      endUtf16: norm.end.utf16Offset,
+      quotedText: payload.quotedText,
+      noteMarkdown: noteMarkdown,
+      colorToken: color.token,
+      sourceAnchorsJson: payload.sourceAnchorsJson,
+      createdAtMs: PlatformInt64Util.from(nowMs),
+      updatedAtHlc: '',
+    );
+
+    final updatedRaw = [
+      for (final existing in current.currentChapter.rawAnnotations)
+        if (existing.annotationId != annotationId) existing,
+      newStored,
+    ];
+    final updatedHighlights = _expandHighlights(
+      current.currentChapter.chapter,
+      updatedRaw,
+      current.committedTypography.palette.isDark,
+    );
+    final updatedCurrent = current.currentChapter.copyWith(
+      rawAnnotations: updatedRaw,
+      highlights: updatedHighlights,
+    );
+    state = AsyncData(
+      current.copyWith(
+        currentChapter: updatedCurrent,
+        virtualPages: _flattenWindow(
+          current.prevChapter,
+          updatedCurrent,
+          current.nextChapter,
+        ),
+      ),
+    );
+
+    try {
+      await rust_lib.upsertAnnotation(
+        input: UpsertAnnotationInput(
+          annotationId: annotationId,
+          bookId: current.manifest.bookId,
+          kind: AnnotationKind.highlight,
+          chapterIndex: current.currentChapterIndex,
+          startBlockId: norm.start.blockId,
+          startUtf16: norm.start.utf16Offset,
+          endBlockId: norm.end.blockId,
+          endUtf16: norm.end.utf16Offset,
+          quotedText: payload.quotedText,
+          noteMarkdown: noteMarkdown,
+          colorToken: color.token,
+          sourceAnchorsJson: payload.sourceAnchorsJson,
+          createdAtMs: PlatformInt64Util.from(nowMs),
+        ),
+      );
+    } catch (_) {
+      // Non-fatal in disconnected environments.
+    }
+  }
+
+  /// Deletes an existing highlight immediately from memory and tombstones it in SQLite.
+  Future<void> deleteHighlightAnnotation(String annotationId) async {
+    final current = state.valueOrNull;
+    if (current == null) return;
+
+    final updatedRaw = current.currentChapter.rawAnnotations
+        .where((h) => h.annotationId != annotationId)
+        .toList(growable: false);
+    final updatedHighlights = _expandHighlights(
+      current.currentChapter.chapter,
+      updatedRaw,
+      current.committedTypography.palette.isDark,
+    );
+    final updatedCurrent = current.currentChapter.copyWith(
+      rawAnnotations: updatedRaw,
+      highlights: updatedHighlights,
+    );
+    state = AsyncData(
+      current.copyWith(
+        currentChapter: updatedCurrent,
+        virtualPages: _flattenWindow(
+          current.prevChapter,
+          updatedCurrent,
+          current.nextChapter,
+        ),
+      ),
+    );
+
+    try {
+      await rust_lib.deleteAnnotationTombstone(annotationId: annotationId);
+    } catch (_) {
+      // Non-fatal in disconnected environments.
+    }
   }
 
   void _schedulePrewarmAdjacent(int anchorChapter) {
@@ -686,10 +823,16 @@ class ReaderController
         await File(p.join(bookDir, 'chapters', fileName)).readAsString();
     final chapter =
         await Isolate.run(() => ChapterDoc.fromJsonString(rawJson));
-    final highlights = await _loadHighlights(bookId, chapterIndex);
+    final raw = await _loadRawAnnotations(bookId, chapterIndex);
+    final highlights = _expandHighlights(
+      chapter,
+      raw,
+      typography.palette.isDark,
+    );
 
     return _paginateChapter(
       chapter: chapter,
+      rawAnnotations: raw,
       highlights: highlights,
       typography: typography,
       viewportSize: viewportSize,
@@ -699,6 +842,7 @@ class ReaderController
 
   Future<ChapterWindowEntry> _paginateChapter({
     required ChapterDoc chapter,
+    required List<StoredHighlight> rawAnnotations,
     required List<HighlightRange> highlights,
     required TypographySettings typography,
     required Size viewportSize,
@@ -720,35 +864,60 @@ class ReaderController
     return ChapterWindowEntry(
       chapter: chapter,
       pages: latestPages,
+      rawAnnotations: rawAnnotations,
       highlights: highlights,
       isComplete: true,
     );
   }
 
-  Future<List<HighlightRange>> _loadHighlights(
+  Future<List<StoredHighlight>> _loadRawAnnotations(
     String bookId,
     int chapterIndex,
   ) async {
     try {
-      final rows = await rust_lib.listChapterAnnotations(
+      return await rust_lib.listChapterAnnotations(
         bookId: bookId,
         chapterIndex: chapterIndex,
       );
-      return rows
-          .where((h) => h.startBlockId == h.endBlockId)
-          .map(
-            (h) => HighlightRange(
-              annotationId: h.annotationId,
-              blockId: h.startBlockId,
-              startUtf16: h.startUtf16,
-              endUtf16: h.endUtf16,
-              color: _parseHighlightColor(h.colorToken),
-            ),
-          )
-          .toList(growable: false);
     } catch (_) {
       return const [];
     }
+  }
+
+  List<HighlightRange> _expandHighlights(
+    ChapterDoc chapter,
+    List<StoredHighlight> rawRows,
+    bool isDark,
+  ) {
+    final ranges = <HighlightRange>[];
+    for (final h in rawRows) {
+      final color = HighlightColorToken.fromToken(h.colorToken).swatch(isDark);
+      for (final b in chapter.blocks) {
+        if (b.id < h.startBlockId || b.id > h.endBlockId) continue;
+        final textLen = switch (b) {
+          HeadingBlock(:final text) => text.length,
+          ParagraphBlock(:final text) => text.length,
+          BlockquoteBlock(:final text) => text.length,
+          CodeBlock(:final text) => text.length,
+          _ => 0,
+        };
+        if (textLen == 0) continue;
+        final s = (b.id == h.startBlockId ? h.startUtf16 : 0).clamp(0, textLen);
+        final e = (b.id == h.endBlockId ? h.endUtf16 : textLen).clamp(s, textLen);
+        if (e > s) {
+          ranges.add(
+            HighlightRange(
+              annotationId: h.annotationId,
+              blockId: b.id,
+              startUtf16: s,
+              endUtf16: e,
+              color: color,
+            ),
+          );
+        }
+      }
+    }
+    return ranges;
   }
 
   static List<VirtualPageRef> _flattenWindow(
@@ -764,28 +933,4 @@ class ReaderController
         for (final s in next.pages) VirtualPageRef(entry: next, slice: s),
     ];
   }
-}
-
-Color _parseHighlightColor(String token) {
-  return switch (token.toLowerCase()) {
-    'amber' || 'yellow' => const Color(0xFFF59E0B),
-    'mint' || 'green' => const Color(0xFF10B981),
-    'rose' || 'pink' => const Color(0xFFF43F5E),
-    'sky' || 'blue' => const Color(0xFF38BDF8),
-    _ when token.startsWith('#') => _tryHexColor(token) ?? const Color(0xFFF59E0B),
-    _ => const Color(0xFFF59E0B),
-  };
-}
-
-Color? _tryHexColor(String hex) {
-  final clean = hex.substring(1);
-  if (clean.length == 6) {
-    final v = int.tryParse('FF$clean', radix: 16);
-    return v != null ? Color(v) : null;
-  }
-  if (clean.length == 8) {
-    final v = int.tryParse(clean, radix: 16);
-    return v != null ? Color(v) : null;
-  }
-  return null;
 }

@@ -8,10 +8,15 @@ import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
 import 'package:vellum/src/features/reader/pagination/paginator.dart';
 import 'package:vellum/src/features/reader/physics/vellum_page_physics.dart';
+import 'package:vellum/src/features/reader/selection/selection_resolver.dart';
+import 'package:vellum/src/features/reader/selection/selection_toolbar.dart';
+import 'package:vellum/src/features/reader/selection/text_selection_overlay.dart';
 import 'package:vellum/src/features/reader/state/reader_controller.dart';
+import 'package:vellum/src/features/reader/widgets/offline_dictionary_sheet.dart';
 import 'package:vellum/src/features/reader/widgets/reader_gesture_layer.dart';
 import 'package:vellum/src/features/reader/widgets/typography_sheet.dart';
 import 'package:vellum/src/features/reader/widgets/vellum_page_painter.dart';
+import 'package:vellum/src/features/reader/widgets/xray_source_peek_overlay.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 class VellumReaderScreen extends ConsumerStatefulWidget {
@@ -39,6 +44,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
   PageController? _pageController;
   bool _hudVisible = false;
   bool _initializedOpenArgs = false;
+  ActiveTextSelection? _activeSelection;
 
   @override
   void initState() {
@@ -108,6 +114,11 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
   }
 
   bool _handleContentHitTest(Offset localPosition, ReaderState state) {
+    if (_activeSelection != null) {
+      setState(() => _activeSelection = null);
+      return true;
+    }
+
     final pageRef = state.currentPageRef;
     if (pageRef == null) return false;
     final controller = ref.read(readerControllerProvider(_openArgs).notifier);
@@ -118,41 +129,133 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
       localPosition: localPosition,
       viewportWidth: state.viewportSize.width,
     );
-    if (hit == null || hit.footnoteId == null) {
-      return false;
+    if (hit == null) return false;
+
+    if (hit.footnoteId != null) {
+      final payload = pageRef.entry.chapter.footnotes[hit.footnoteId!];
+      if (payload != null) {
+        _showFootnotePopover(payload, state.committedTypography.palette);
+        return true;
+      }
     }
 
-    final payload = pageRef.entry.chapter.footnotes[hit.footnoteId!];
-    if (payload == null) return false;
+    // Reopen highlight toolbar when tapping an existing saved highlight.
+    final tapPoint = SelectionPoint(
+      blockId: hit.blockId,
+      utf16Offset: hit.utf16Offset,
+    );
+    for (final hl in pageRef.entry.rawAnnotations) {
+      final start = SelectionPoint(
+        blockId: hl.startBlockId,
+        utf16Offset: hl.startUtf16,
+      );
+      final end = SelectionPoint(
+        blockId: hl.endBlockId,
+        utf16Offset: hl.endUtf16,
+      );
+      if (tapPoint.compareTo(start) >= 0 && tapPoint.compareTo(end) <= 0) {
+        setState(() {
+          _activeSelection = ActiveTextSelection(
+            start: start,
+            end: end,
+            existingAnnotationId: hl.annotationId,
+            colorToken: HighlightColorToken.fromToken(hl.colorToken),
+            existingNoteMarkdown: hl.noteMarkdown,
+          );
+        });
+        return true;
+      }
+    }
 
-    _showFootnotePopover(payload, state.committedTypography.palette);
-    return true;
+    return false;
   }
 
   void _handleLongPressWord(Offset localPosition, ReaderState state) {
     final pageRef = state.currentPageRef;
     if (pageRef == null) return;
     final controller = ref.read(readerControllerProvider(_openArgs).notifier);
-    final hit = hitTestPageSlice(
+    final wordSelection = SelectionResolver.selectWordAtOffset(
       slice: pageRef.slice,
       chapter: pageRef.entry.chapter,
       painterPool: controller.painterPool,
       localPosition: localPosition,
       viewportWidth: state.viewportSize.width,
     );
-    if (hit == null) return;
+    if (wordSelection == null) return;
 
-    final palette = state.committedTypography.palette;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Selected block ${hit.blockId} @ UTF-16 ${hit.utf16Offset}',
-          style: TextStyle(color: palette.background),
-        ),
-        backgroundColor: palette.foreground,
-        duration: const Duration(milliseconds: 1200),
-        behavior: SnackBarBehavior.floating,
-      ),
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _hudVisible = false;
+      _activeSelection = wordSelection;
+    });
+  }
+
+  Future<void> _openXRayPeek(
+    ReaderState state, {
+    Offset? tapPosition,
+    ActiveTextSelection? selection,
+  }) async {
+    if (widget.onOpenXRayPeek != null && selection == null) {
+      widget.onOpenXRayPeek!(
+        state,
+        tapPosition ?? Offset(state.viewportSize.width * 0.5, state.viewportSize.height * 0.5),
+      );
+      return;
+    }
+
+    final pageRef = state.currentPageRef;
+    final chapter = pageRef?.entry.chapter ?? state.currentChapter.chapter;
+    var anchors = <SourceAnchorDto>[];
+
+    if (selection != null) {
+      anchors = SelectionResolver.extractPayload(
+        selection: selection,
+        chapter: chapter,
+      ).sourceAnchors;
+    } else if (pageRef != null) {
+      if (tapPosition != null) {
+        final controller = ref.read(readerControllerProvider(_openArgs).notifier);
+        final hit = hitTestPageSlice(
+          slice: pageRef.slice,
+          chapter: chapter,
+          painterPool: controller.painterPool,
+          localPosition: tapPosition,
+          viewportWidth: state.viewportSize.width,
+        );
+        if (hit != null) {
+          for (final b in chapter.blocks) {
+            if (b.id == hit.blockId) {
+              anchors = b.sourceMap;
+              break;
+            }
+          }
+        }
+      }
+      if (anchors.isEmpty) {
+        for (final el in pageRef.slice.elements) {
+          for (final b in chapter.blocks) {
+            if (b.id == el.blockId && b.sourceMap.isNotEmpty) {
+              anchors = b.sourceMap;
+              break;
+            }
+          }
+          if (anchors.isNotEmpty) break;
+        }
+      }
+    }
+
+    final fallbackPage = state.currentChapterIndex < state.manifest.chapters.length
+        ? state.manifest.chapters[state.currentChapterIndex].startSourcePage
+        : 0;
+    final initialPage = anchors.isNotEmpty ? anchors.first.page : fallbackPage;
+
+    await showXRaySourcePeekOverlay(
+      context: context,
+      pdfPath: p.join(state.bookDir, 'source.pdf'),
+      initialPageIndex: initialPage,
+      totalPages: state.manifest.totalSourcePages,
+      highlightAnchors: anchors,
+      palette: state.committedTypography.palette,
     );
   }
 
@@ -308,13 +411,15 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                     onLongPressWord: (pos) =>
                         _handleLongPressWord(pos, state),
                     onXRaySourcePeek: (midpoint) =>
-                        widget.onOpenXRayPeek?.call(state, midpoint),
+                        _openXRayPeek(state, tapPosition: midpoint),
                     child: PageView.builder(
                       controller: pageController,
-                      physics: state.committedTypography.turnMode ==
-                              PageTurnMode.instant
-                          ? const ClampingScrollPhysics()
-                          : const VellumPagePhysics(),
+                      physics: _activeSelection != null
+                          ? const NeverScrollableScrollPhysics()
+                          : (state.committedTypography.turnMode ==
+                                  PageTurnMode.instant
+                              ? const ClampingScrollPhysics()
+                              : const VellumPagePhysics()),
                       itemCount: state.virtualPages.length,
                       onPageChanged: (index) async {
                         final rebased =
@@ -389,18 +494,103 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                       ),
                     ),
 
+                  // Text selection overlay + handles + floating highlight toolbar
+                  if (_activeSelection != null && state.currentPageRef != null)
+                    Positioned.fill(
+                      child: VellumTextSelectionOverlay(
+                        selection: _activeSelection!,
+                        slice: state.currentPageRef!.slice,
+                        chapter: state.currentPageRef!.entry.chapter,
+                        painterPool: controller.painterPool,
+                        palette: palette,
+                        viewportWidth: size.width,
+                        viewportHeight: size.height,
+                        onSelectionChanged: (next) =>
+                            setState(() => _activeSelection = next),
+                        onSelectHighlightColor: (color) async {
+                          final sel = _activeSelection;
+                          if (sel == null) return;
+                          await controller.saveHighlightAnnotation(
+                            selection: sel,
+                            color: color,
+                            noteMarkdown: sel.existingNoteMarkdown,
+                          );
+                          if (mounted) {
+                            setState(() => _activeSelection = null);
+                          }
+                        },
+                        onDeleteHighlight: _activeSelection!.isExistingHighlight
+                            ? () async {
+                                final id = _activeSelection!.existingAnnotationId!;
+                                await controller.deleteHighlightAnnotation(id);
+                                if (mounted) {
+                                  setState(() => _activeSelection = null);
+                                }
+                              }
+                            : null,
+                        onOpenNote: () async {
+                          final sel = _activeSelection;
+                          if (sel == null) return;
+                          final payload = SelectionResolver.extractPayload(
+                            selection: sel,
+                            chapter: state.currentPageRef!.entry.chapter,
+                          );
+                          final noteResult = await showHighlightNoteSheet(
+                            context: context,
+                            palette: palette,
+                            quotedText: payload.quotedText,
+                            initialColor: sel.colorToken,
+                            initialNoteMarkdown: sel.existingNoteMarkdown,
+                          );
+                          if (noteResult == null) return;
+                          await controller.saveHighlightAnnotation(
+                            selection: sel,
+                            color: noteResult.color,
+                            noteMarkdown: noteResult.noteMarkdown,
+                          );
+                          if (mounted) {
+                            setState(() => _activeSelection = null);
+                          }
+                        },
+                        onDefineWord: (word) => showOfflineDictionarySheet(
+                          context: context,
+                          word: word,
+                          palette: palette,
+                        ),
+                        onCopy: () {
+                          final sel = _activeSelection;
+                          if (sel == null) return;
+                          final payload = SelectionResolver.extractPayload(
+                            selection: sel,
+                            chapter: state.currentPageRef!.entry.chapter,
+                          );
+                          Clipboard.setData(
+                            ClipboardData(text: payload.quotedText),
+                          );
+                          setState(() => _activeSelection = null);
+                        },
+                        onSourcePeek: () {
+                          final sel = _activeSelection;
+                          setState(() => _activeSelection = null);
+                          if (sel != null) {
+                            _openXRayPeek(state, selection: sel);
+                          }
+                        },
+                        onDismiss: () => setState(() => _activeSelection = null),
+                      ),
+                    ),
+
                   // Top & Bottom Floating Glass HUD
                   _FloatingGlassHud(
-                    visible: _hudVisible && !state.isScrubbingTypography,
+                    visible: _hudVisible &&
+                        !state.isScrubbingTypography &&
+                        _activeSelection == null,
                     state: state,
                     palette: palette,
                     onBack: () => Navigator.of(context).maybePop(),
                     onOpenToc: widget.onOpenToc,
                     onOpenSearch: widget.onOpenSearch,
-                    onOpenXRay: () => widget.onOpenXRayPeek?.call(
-                      state,
-                      Offset(size.width * 0.5, size.height * 0.5),
-                    ),
+                    onOpenXRay: () => _openXRayPeek(state),
                     onOpenTypography: () => _openTypographySheet(state),
                   ),
                 ],
