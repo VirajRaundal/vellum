@@ -3,12 +3,19 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/dictionary.dart';
+import 'api/engine.dart';
+import 'api/export.dart';
+import 'api/library.dart';
 import 'api/simple.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
+import 'pipeline/ocr_ingest.dart';
+import 'storage/catalog.dart';
+import 'storage/db.dart';
 
 abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustLibApiImplPlatform({
@@ -19,10 +26,139 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  RustStreamSink<ImportProgress> dco_decode_StreamSink_import_progress_Sse(
+      dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
+  AnnotationKind dco_decode_annotation_kind(dynamic raw);
+
+  @protected
+  BookCatalogItem dco_decode_book_catalog_item(dynamic raw);
+
+  @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  DictionaryEntry dco_decode_box_autoadd_dictionary_entry(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  StoredReadingAnchor dco_decode_box_autoadd_stored_reading_anchor(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  UpsertAnnotationInput dco_decode_box_autoadd_upsert_annotation_input(
+      dynamic raw);
+
+  @protected
+  DictSense dco_decode_dict_sense(dynamic raw);
+
+  @protected
+  DictionaryEntry dco_decode_dictionary_entry(dynamic raw);
+
+  @protected
+  ExportResult dco_decode_export_result(dynamic raw);
+
+  @protected
+  double dco_decode_f_32(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FtsSearchHit dco_decode_fts_search_hit(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImportProgress dco_decode_import_progress(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BookCatalogItem> dco_decode_list_book_catalog_item(dynamic raw);
+
+  @protected
+  List<DictSense> dco_decode_list_dict_sense(dynamic raw);
+
+  @protected
+  List<FtsSearchHit> dco_decode_list_fts_search_hit(dynamic raw);
+
+  @protected
+  List<OcrPageInput> dco_decode_list_ocr_page_input(dynamic raw);
+
+  @protected
+  List<OcrWordBox> dco_decode_list_ocr_word_box(dynamic raw);
+
+  @protected
+  List<OplogEntry> dco_decode_list_oplog_entry(dynamic raw);
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<StoredHighlight> dco_decode_list_stored_highlight(dynamic raw);
+
+  @protected
+  OcrPageInput dco_decode_ocr_page_input(dynamic raw);
+
+  @protected
+  OcrWordBox dco_decode_ocr_word_box(dynamic raw);
+
+  @protected
+  OplogEntityType dco_decode_oplog_entity_type(dynamic raw);
+
+  @protected
+  OplogEntry dco_decode_oplog_entry(dynamic raw);
+
+  @protected
+  OplogOpType dco_decode_oplog_op_type(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  DictionaryEntry? dco_decode_opt_box_autoadd_dictionary_entry(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  StoredReadingAnchor? dco_decode_opt_box_autoadd_stored_reading_anchor(
+      dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  StoredHighlight dco_decode_stored_highlight(dynamic raw);
+
+  @protected
+  StoredReadingAnchor dco_decode_stored_reading_anchor(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -31,10 +167,153 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UpsertAnnotationInput dco_decode_upsert_annotation_input(dynamic raw);
+
+  @protected
+  XRayFrame dco_decode_x_ray_frame(dynamic raw);
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<ImportProgress> sse_decode_StreamSink_import_progress_Sse(
+      SseDeserializer deserializer);
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AnnotationKind sse_decode_annotation_kind(SseDeserializer deserializer);
+
+  @protected
+  BookCatalogItem sse_decode_book_catalog_item(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  DictionaryEntry sse_decode_box_autoadd_dictionary_entry(
+      SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  StoredReadingAnchor sse_decode_box_autoadd_stored_reading_anchor(
+      SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  UpsertAnnotationInput sse_decode_box_autoadd_upsert_annotation_input(
+      SseDeserializer deserializer);
+
+  @protected
+  DictSense sse_decode_dict_sense(SseDeserializer deserializer);
+
+  @protected
+  DictionaryEntry sse_decode_dictionary_entry(SseDeserializer deserializer);
+
+  @protected
+  ExportResult sse_decode_export_result(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FtsSearchHit sse_decode_fts_search_hit(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImportProgress sse_decode_import_progress(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BookCatalogItem> sse_decode_list_book_catalog_item(
+      SseDeserializer deserializer);
+
+  @protected
+  List<DictSense> sse_decode_list_dict_sense(SseDeserializer deserializer);
+
+  @protected
+  List<FtsSearchHit> sse_decode_list_fts_search_hit(
+      SseDeserializer deserializer);
+
+  @protected
+  List<OcrPageInput> sse_decode_list_ocr_page_input(
+      SseDeserializer deserializer);
+
+  @protected
+  List<OcrWordBox> sse_decode_list_ocr_word_box(SseDeserializer deserializer);
+
+  @protected
+  List<OplogEntry> sse_decode_list_oplog_entry(SseDeserializer deserializer);
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<StoredHighlight> sse_decode_list_stored_highlight(
+      SseDeserializer deserializer);
+
+  @protected
+  OcrPageInput sse_decode_ocr_page_input(SseDeserializer deserializer);
+
+  @protected
+  OcrWordBox sse_decode_ocr_word_box(SseDeserializer deserializer);
+
+  @protected
+  OplogEntityType sse_decode_oplog_entity_type(SseDeserializer deserializer);
+
+  @protected
+  OplogEntry sse_decode_oplog_entry(SseDeserializer deserializer);
+
+  @protected
+  OplogOpType sse_decode_oplog_op_type(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  DictionaryEntry? sse_decode_opt_box_autoadd_dictionary_entry(
+      SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  StoredReadingAnchor? sse_decode_opt_box_autoadd_stored_reading_anchor(
+      SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  StoredHighlight sse_decode_stored_highlight(SseDeserializer deserializer);
+
+  @protected
+  StoredReadingAnchor sse_decode_stored_reading_anchor(
+      SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -43,17 +322,168 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  UpsertAnnotationInput sse_decode_upsert_annotation_input(
+      SseDeserializer deserializer);
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  XRayFrame sse_decode_x_ray_frame(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_AnyhowException(
+      AnyhowException self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_StreamSink_import_progress_Sse(
+      RustStreamSink<ImportProgress> self, SseSerializer serializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_annotation_kind(
+      AnnotationKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_book_catalog_item(
+      BookCatalogItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_dictionary_entry(
+      DictionaryEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+      PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_stored_reading_anchor(
+      StoredReadingAnchor self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_upsert_annotation_input(
+      UpsertAnnotationInput self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_dict_sense(DictSense self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_dictionary_entry(
+      DictionaryEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_export_result(ExportResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fts_search_hit(FtsSearchHit self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_import_progress(
+      ImportProgress self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_book_catalog_item(
+      List<BookCatalogItem> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_dict_sense(
+      List<DictSense> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_fts_search_hit(
+      List<FtsSearchHit> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_ocr_page_input(
+      List<OcrPageInput> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_ocr_word_box(
+      List<OcrWordBox> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_oplog_entry(
+      List<OplogEntry> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+      Uint32List self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
       Uint8List self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_stored_highlight(
+      List<StoredHighlight> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ocr_page_input(OcrPageInput self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ocr_word_box(OcrWordBox self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_oplog_entity_type(
+      OplogEntityType self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_oplog_entry(OplogEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_oplog_op_type(OplogOpType self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_dictionary_entry(
+      DictionaryEntry? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+      PlatformInt64? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_stored_reading_anchor(
+      StoredReadingAnchor? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stored_highlight(
+      StoredHighlight self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stored_reading_anchor(
+      StoredReadingAnchor self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
@@ -62,10 +492,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
+  void sse_encode_upsert_annotation_input(
+      UpsertAnnotationInput self, SseSerializer serializer);
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_x_ray_frame(XRayFrame self, SseSerializer serializer);
 }
 
 // Section: wire_class

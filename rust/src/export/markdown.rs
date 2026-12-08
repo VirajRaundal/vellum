@@ -13,7 +13,9 @@ pub enum MarkdownStyle {
 #[derive(Debug, Clone)]
 pub struct MarkdownExportOptions {
     pub style: MarkdownStyle,
+    pub include_frontmatter: bool,
     pub include_bookmarks: bool,
+    pub include_pdf_page_numbers: bool,
     pub color_filter: Option<Vec<String>>,
 }
 
@@ -21,7 +23,9 @@ impl Default for MarkdownExportOptions {
     fn default() -> Self {
         Self {
             style: MarkdownStyle::Standard,
+            include_frontmatter: true,
             include_bookmarks: true,
+            include_pdf_page_numbers: true,
             color_filter: None,
         }
     }
@@ -36,19 +40,20 @@ pub fn export_book_highlights_markdown(
     let exported_at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
     let mut out = String::new();
 
-    // YAML frontmatter
-    let _ = writeln!(out, "---");
-    let _ = writeln!(out, "title: \"{}\"", book.title.replace('"', "\\\""));
-    if let Some(author) = &book.author {
-        let _ = writeln!(out, "author: \"{}\"", author.replace('"', "\\\""));
+    if options.include_frontmatter {
+        let _ = writeln!(out, "---");
+        let _ = writeln!(out, "title: \"{}\"", book.title.replace('"', "\\\""));
+        if let Some(author) = &book.author {
+            let _ = writeln!(out, "author: \"{}\"", author.replace('"', "\\\""));
+        }
+        let _ = writeln!(out, "book_id: \"{}\"", book.book_id);
+        let _ = writeln!(out, "source_pages: {}", book.total_source_pages);
+        let _ = writeln!(out, "exported_at: \"{exported_at}\"");
+        if !book.tags.is_empty() {
+            let _ = writeln!(out, "tags: [{}]", book.tags.join(", "));
+        }
+        let _ = writeln!(out, "---\n");
     }
-    let _ = writeln!(out, "book_id: \"{}\"", book.book_id);
-    let _ = writeln!(out, "source_pages: {}", book.total_source_pages);
-    let _ = writeln!(out, "exported_at: \"{exported_at}\"");
-    if !book.tags.is_empty() {
-        let _ = writeln!(out, "tags: [{}]", book.tags.join(", "));
-    }
-    let _ = writeln!(out, "---\n");
     let _ = writeln!(out, "# {}\n", book.title);
 
     let filtered: Vec<&StoredHighlight> = annotations
@@ -82,22 +87,41 @@ pub fn export_book_highlights_markdown(
             );
         }
 
-        let pdf_cite = format_pdf_citation(&ann.source_anchors_json);
+        let pdf_cite = if options.include_pdf_page_numbers {
+            Some(format_pdf_citation(&ann.source_anchors_json))
+        } else {
+            None
+        };
         match options.style {
             MarkdownStyle::Standard => {
                 if ann.kind == AnnotationKind::Bookmark {
-                    let _ = writeln!(
-                        out,
-                        "- **Bookmark** ({pdf_cite}): {}",
-                        ann.quoted_text.trim()
-                    );
+                    match &pdf_cite {
+                        Some(c) => {
+                            let _ = writeln!(out, "- **Bookmark** ({c}): {}", ann.quoted_text.trim());
+                        }
+                        None => {
+                            let _ = writeln!(out, "- **Bookmark**: {}", ann.quoted_text.trim());
+                        }
+                    }
                 } else {
-                    let _ = writeln!(
-                        out,
-                        "> {}  \n> — *{}* ({pdf_cite})\n",
-                        ann.quoted_text.trim(),
-                        ann.color_token
-                    );
+                    match &pdf_cite {
+                        Some(c) => {
+                            let _ = writeln!(
+                                out,
+                                "> {}  \n> — *{}* ({c})\n",
+                                ann.quoted_text.trim(),
+                                ann.color_token
+                            );
+                        }
+                        None => {
+                            let _ = writeln!(
+                                out,
+                                "> {}  \n> — *{}*\n",
+                                ann.quoted_text.trim(),
+                                ann.color_token
+                            );
+                        }
+                    }
                 }
                 if let Some(note) = ann.note_markdown.as_deref().filter(|s| !s.trim().is_empty()) {
                     let _ = writeln!(out, "**Note:** {}\n", note.trim());
@@ -109,11 +133,14 @@ pub fn export_book_highlights_markdown(
                 } else {
                     "quote"
                 };
-                let _ = writeln!(
-                    out,
-                    "> [!{kind_tag}] {} ({pdf_cite})",
-                    ann.color_token
-                );
+                match &pdf_cite {
+                    Some(c) => {
+                        let _ = writeln!(out, "> [!{kind_tag}] {} ({c})", ann.color_token);
+                    }
+                    None => {
+                        let _ = writeln!(out, "> [!{kind_tag}] {}", ann.color_token);
+                    }
+                }
                 for line in ann.quoted_text.trim().lines() {
                     let _ = writeln!(out, "> {line}");
                 }
@@ -219,7 +246,9 @@ mod tests {
             &titles,
             &MarkdownExportOptions {
                 style: MarkdownStyle::Standard,
+                include_frontmatter: true,
                 include_bookmarks: true,
+                include_pdf_page_numbers: true,
                 color_filter: None,
             },
         );
@@ -235,7 +264,9 @@ mod tests {
             &titles,
             &MarkdownExportOptions {
                 style: MarkdownStyle::ObsidianCallouts,
+                include_frontmatter: true,
                 include_bookmarks: false,
+                include_pdf_page_numbers: true,
                 color_filter: Some(vec!["amber".into()]),
             },
         );

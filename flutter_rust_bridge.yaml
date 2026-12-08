@@ -2,6 +2,6 @@ rust_input: crate::api
 rust_root: rust/
 dart_output: lib/src/rust
 rust_output: rust/src/frb_generated.rs
-full_dep: true
-default_external_library_loader_web: false
+full_dep: false
+web: false
 stop_on_error: true

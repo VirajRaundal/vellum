@@ -3,6 +3,10 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/dictionary.dart';
+import 'api/engine.dart';
+import 'api/export.dart';
+import 'api/library.dart';
 import 'api/simple.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -10,6 +14,9 @@ import 'frb_generated.dart';
 import 'frb_generated.io.dart'
     if (dart.library.js_interop) 'frb_generated.web.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'pipeline/ocr_ingest.dart';
+import 'storage/catalog.dart';
+import 'storage/db.dart';
 
 /// Main entrypoint of the Rust API
 class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
@@ -70,11 +77,11 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -1918914929;
+  int get rustContentHash => 38898572;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
-    stem: 'vellum_core',
+    stem: 'UNKNOWN',
     ioDirectory: 'rust/target/release/',
     webPrefix: 'pkg/',
     wasmBindgenName: 'wasm_bindgen',
@@ -82,9 +89,89 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<int> crateApiEngineCommitOcrBatchAndRecompile(
+      {required String bookId,
+      required String booksRootDir,
+      required List<OcrPageInput> batch,
+      required bool triggerIncrementalCompile});
+
+  Future<bool> crateApiLibraryDeleteAnnotationTombstone(
+      {required String annotationId});
+
+  Future<bool> crateApiLibraryDeleteBookTombstone({required String bookId});
+
+  Future<ExportResult> crateApiExportExportEpubFile(
+      {required String booksRootDir,
+      required String bookId,
+      required String outputEpubPath,
+      required bool universalImageCompat});
+
+  Future<ExportResult> crateApiExportExportHighlightsMarkdownFile(
+      {required String booksRootDir,
+      required String bookId,
+      required String outputMdPath,
+      required bool obsidianCallouts,
+      required bool includeFrontmatter,
+      required bool includeBookmarks,
+      required bool includePdfPageNumbers});
+
+  Future<StoredReadingAnchor?> crateApiLibraryGetReadingAnchor(
+      {required String bookId});
+
   String crateApiSimpleGreet({required String name});
 
+  Stream<ImportProgress> crateApiEngineImportPdfBook(
+      {required String pdfPath, required String booksRootDir});
+
   Future<void> crateApiSimpleInitApp();
+
+  Future<void> crateApiEngineInitDehyphenDictionary(
+      {required String fstZstPath});
+
+  Future<void> crateApiLibraryInitLibraryDb({required String dbPath});
+
+  Future<void> crateApiDictionaryInitOfflineDictionary(
+      {required String dictDbPath});
+
+  Future<List<StoredHighlight>> crateApiLibraryListChapterAnnotations(
+      {required String bookId, required int chapterIndex});
+
+  Future<List<BookCatalogItem>> crateApiLibraryListLibraryBooks();
+
+  Future<DictionaryEntry?> crateApiDictionaryLookupOfflineWord(
+      {required String rawWord});
+
+  Future<int> crateApiLibraryMergeCrdtOplog(
+      {required List<OplogEntry> entries});
+
+  Future<int> crateApiEngineRecompileBookReflow(
+      {required String bookId,
+      required String booksRootDir,
+      required String reflowConfigJson});
+
+  Future<void> crateApiEngineRenderOcrScratchJpeg(
+      {required String pdfPath,
+      required int pageIndex,
+      required String outJpegPath});
+
+  Future<XRayFrame> crateApiEngineRenderXrayFrame(
+      {required String pdfPath,
+      required int pageIndex,
+      required int targetWidthPx});
+
+  Future<String> crateApiLibrarySaveReadingPosition(
+      {required String bookId,
+      required int chapterIndex,
+      required int blockId,
+      required int utf16Offset,
+      required double progressRatio,
+      String? sourceAnchorJson});
+
+  Future<List<FtsSearchHit>> crateApiLibrarySearchLibraryFts(
+      {String? bookId, required String rawQuery, required int limit});
+
+  Future<String> crateApiLibraryUpsertAnnotation(
+      {required UpsertAnnotationInput input});
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -96,12 +183,217 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<int> crateApiEngineCommitOcrBatchAndRecompile(
+      {required String bookId,
+      required String booksRootDir,
+      required List<OcrPageInput> batch,
+      required bool triggerIncrementalCompile}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        sse_encode_String(booksRootDir, serializer);
+        sse_encode_list_ocr_page_input(batch, serializer);
+        sse_encode_bool(triggerIncrementalCompile, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 1, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_u_32,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineCommitOcrBatchAndRecompileConstMeta,
+      argValues: [bookId, booksRootDir, batch, triggerIncrementalCompile],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiEngineCommitOcrBatchAndRecompileConstMeta =>
+      const TaskConstMeta(
+        debugName: "commit_ocr_batch_and_recompile",
+        argNames: [
+          "bookId",
+          "booksRootDir",
+          "batch",
+          "triggerIncrementalCompile"
+        ],
+      );
+
+  @override
+  Future<bool> crateApiLibraryDeleteAnnotationTombstone(
+      {required String annotationId}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(annotationId, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 2, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_bool,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryDeleteAnnotationTombstoneConstMeta,
+      argValues: [annotationId],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryDeleteAnnotationTombstoneConstMeta =>
+      const TaskConstMeta(
+        debugName: "delete_annotation_tombstone",
+        argNames: ["annotationId"],
+      );
+
+  @override
+  Future<bool> crateApiLibraryDeleteBookTombstone({required String bookId}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 3, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_bool,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryDeleteBookTombstoneConstMeta,
+      argValues: [bookId],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryDeleteBookTombstoneConstMeta =>
+      const TaskConstMeta(
+        debugName: "delete_book_tombstone",
+        argNames: ["bookId"],
+      );
+
+  @override
+  Future<ExportResult> crateApiExportExportEpubFile(
+      {required String booksRootDir,
+      required String bookId,
+      required String outputEpubPath,
+      required bool universalImageCompat}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(booksRootDir, serializer);
+        sse_encode_String(bookId, serializer);
+        sse_encode_String(outputEpubPath, serializer);
+        sse_encode_bool(universalImageCompat, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 4, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_export_result,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiExportExportEpubFileConstMeta,
+      argValues: [booksRootDir, bookId, outputEpubPath, universalImageCompat],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiExportExportEpubFileConstMeta =>
+      const TaskConstMeta(
+        debugName: "export_epub_file",
+        argNames: [
+          "booksRootDir",
+          "bookId",
+          "outputEpubPath",
+          "universalImageCompat"
+        ],
+      );
+
+  @override
+  Future<ExportResult> crateApiExportExportHighlightsMarkdownFile(
+      {required String booksRootDir,
+      required String bookId,
+      required String outputMdPath,
+      required bool obsidianCallouts,
+      required bool includeFrontmatter,
+      required bool includeBookmarks,
+      required bool includePdfPageNumbers}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(booksRootDir, serializer);
+        sse_encode_String(bookId, serializer);
+        sse_encode_String(outputMdPath, serializer);
+        sse_encode_bool(obsidianCallouts, serializer);
+        sse_encode_bool(includeFrontmatter, serializer);
+        sse_encode_bool(includeBookmarks, serializer);
+        sse_encode_bool(includePdfPageNumbers, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 5, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_export_result,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiExportExportHighlightsMarkdownFileConstMeta,
+      argValues: [
+        booksRootDir,
+        bookId,
+        outputMdPath,
+        obsidianCallouts,
+        includeFrontmatter,
+        includeBookmarks,
+        includePdfPageNumbers
+      ],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiExportExportHighlightsMarkdownFileConstMeta =>
+      const TaskConstMeta(
+        debugName: "export_highlights_markdown_file",
+        argNames: [
+          "booksRootDir",
+          "bookId",
+          "outputMdPath",
+          "obsidianCallouts",
+          "includeFrontmatter",
+          "includeBookmarks",
+          "includePdfPageNumbers"
+        ],
+      );
+
+  @override
+  Future<StoredReadingAnchor?> crateApiLibraryGetReadingAnchor(
+      {required String bookId}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 6, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_opt_box_autoadd_stored_reading_anchor,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryGetReadingAnchorConstMeta,
+      argValues: [bookId],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryGetReadingAnchorConstMeta =>
+      const TaskConstMeta(
+        debugName: "get_reading_anchor",
+        argNames: ["bookId"],
+      );
+
+  @override
   String crateApiSimpleGreet({required String name}) {
     return handler.executeSync(SyncTask(
       callFfi: () {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_String(name, serializer);
-        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+        return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -119,12 +411,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Stream<ImportProgress> crateApiEngineImportPdfBook(
+      {required String pdfPath, required String booksRootDir}) {
+    final sink = RustStreamSink<ImportProgress>();
+    unawaited(handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(pdfPath, serializer);
+        sse_encode_String(booksRootDir, serializer);
+        sse_encode_StreamSink_import_progress_Sse(sink, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 8, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_String,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineImportPdfBookConstMeta,
+      argValues: [pdfPath, booksRootDir, sink],
+      apiImpl: this,
+    )));
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiEngineImportPdfBookConstMeta =>
+      const TaskConstMeta(
+        debugName: "import_pdf_book",
+        argNames: ["pdfPath", "booksRootDir", "sink"],
+      );
+
+  @override
   Future<void> crateApiSimpleInitApp() {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 2, port: port_);
+            funcId: 9, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -141,6 +463,393 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: [],
       );
 
+  @override
+  Future<void> crateApiEngineInitDehyphenDictionary(
+      {required String fstZstPath}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(fstZstPath, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 10, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineInitDehyphenDictionaryConstMeta,
+      argValues: [fstZstPath],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiEngineInitDehyphenDictionaryConstMeta =>
+      const TaskConstMeta(
+        debugName: "init_dehyphen_dictionary",
+        argNames: ["fstZstPath"],
+      );
+
+  @override
+  Future<void> crateApiLibraryInitLibraryDb({required String dbPath}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(dbPath, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 11, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryInitLibraryDbConstMeta,
+      argValues: [dbPath],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryInitLibraryDbConstMeta =>
+      const TaskConstMeta(
+        debugName: "init_library_db",
+        argNames: ["dbPath"],
+      );
+
+  @override
+  Future<void> crateApiDictionaryInitOfflineDictionary(
+      {required String dictDbPath}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(dictDbPath, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 12, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiDictionaryInitOfflineDictionaryConstMeta,
+      argValues: [dictDbPath],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiDictionaryInitOfflineDictionaryConstMeta =>
+      const TaskConstMeta(
+        debugName: "init_offline_dictionary",
+        argNames: ["dictDbPath"],
+      );
+
+  @override
+  Future<List<StoredHighlight>> crateApiLibraryListChapterAnnotations(
+      {required String bookId, required int chapterIndex}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        sse_encode_u_32(chapterIndex, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 13, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_list_stored_highlight,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryListChapterAnnotationsConstMeta,
+      argValues: [bookId, chapterIndex],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryListChapterAnnotationsConstMeta =>
+      const TaskConstMeta(
+        debugName: "list_chapter_annotations",
+        argNames: ["bookId", "chapterIndex"],
+      );
+
+  @override
+  Future<List<BookCatalogItem>> crateApiLibraryListLibraryBooks() {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 14, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_list_book_catalog_item,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryListLibraryBooksConstMeta,
+      argValues: [],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryListLibraryBooksConstMeta =>
+      const TaskConstMeta(
+        debugName: "list_library_books",
+        argNames: [],
+      );
+
+  @override
+  Future<DictionaryEntry?> crateApiDictionaryLookupOfflineWord(
+      {required String rawWord}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(rawWord, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 15, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_opt_box_autoadd_dictionary_entry,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiDictionaryLookupOfflineWordConstMeta,
+      argValues: [rawWord],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiDictionaryLookupOfflineWordConstMeta =>
+      const TaskConstMeta(
+        debugName: "lookup_offline_word",
+        argNames: ["rawWord"],
+      );
+
+  @override
+  Future<int> crateApiLibraryMergeCrdtOplog(
+      {required List<OplogEntry> entries}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_list_oplog_entry(entries, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 16, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_u_32,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryMergeCrdtOplogConstMeta,
+      argValues: [entries],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryMergeCrdtOplogConstMeta =>
+      const TaskConstMeta(
+        debugName: "merge_crdt_oplog",
+        argNames: ["entries"],
+      );
+
+  @override
+  Future<int> crateApiEngineRecompileBookReflow(
+      {required String bookId,
+      required String booksRootDir,
+      required String reflowConfigJson}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        sse_encode_String(booksRootDir, serializer);
+        sse_encode_String(reflowConfigJson, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 17, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_u_32,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineRecompileBookReflowConstMeta,
+      argValues: [bookId, booksRootDir, reflowConfigJson],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiEngineRecompileBookReflowConstMeta =>
+      const TaskConstMeta(
+        debugName: "recompile_book_reflow",
+        argNames: ["bookId", "booksRootDir", "reflowConfigJson"],
+      );
+
+  @override
+  Future<void> crateApiEngineRenderOcrScratchJpeg(
+      {required String pdfPath,
+      required int pageIndex,
+      required String outJpegPath}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(pdfPath, serializer);
+        sse_encode_u_32(pageIndex, serializer);
+        sse_encode_String(outJpegPath, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 18, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineRenderOcrScratchJpegConstMeta,
+      argValues: [pdfPath, pageIndex, outJpegPath],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiEngineRenderOcrScratchJpegConstMeta =>
+      const TaskConstMeta(
+        debugName: "render_ocr_scratch_jpeg",
+        argNames: ["pdfPath", "pageIndex", "outJpegPath"],
+      );
+
+  @override
+  Future<XRayFrame> crateApiEngineRenderXrayFrame(
+      {required String pdfPath,
+      required int pageIndex,
+      required int targetWidthPx}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(pdfPath, serializer);
+        sse_encode_u_32(pageIndex, serializer);
+        sse_encode_u_32(targetWidthPx, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 19, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_x_ray_frame,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineRenderXrayFrameConstMeta,
+      argValues: [pdfPath, pageIndex, targetWidthPx],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiEngineRenderXrayFrameConstMeta =>
+      const TaskConstMeta(
+        debugName: "render_xray_frame",
+        argNames: ["pdfPath", "pageIndex", "targetWidthPx"],
+      );
+
+  @override
+  Future<String> crateApiLibrarySaveReadingPosition(
+      {required String bookId,
+      required int chapterIndex,
+      required int blockId,
+      required int utf16Offset,
+      required double progressRatio,
+      String? sourceAnchorJson}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        sse_encode_u_32(chapterIndex, serializer);
+        sse_encode_u_32(blockId, serializer);
+        sse_encode_u_32(utf16Offset, serializer);
+        sse_encode_f_64(progressRatio, serializer);
+        sse_encode_opt_String(sourceAnchorJson, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 20, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_String,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibrarySaveReadingPositionConstMeta,
+      argValues: [
+        bookId,
+        chapterIndex,
+        blockId,
+        utf16Offset,
+        progressRatio,
+        sourceAnchorJson
+      ],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibrarySaveReadingPositionConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_reading_position",
+        argNames: [
+          "bookId",
+          "chapterIndex",
+          "blockId",
+          "utf16Offset",
+          "progressRatio",
+          "sourceAnchorJson"
+        ],
+      );
+
+  @override
+  Future<List<FtsSearchHit>> crateApiLibrarySearchLibraryFts(
+      {String? bookId, required String rawQuery, required int limit}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_opt_String(bookId, serializer);
+        sse_encode_String(rawQuery, serializer);
+        sse_encode_u_32(limit, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 21, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_list_fts_search_hit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibrarySearchLibraryFtsConstMeta,
+      argValues: [bookId, rawQuery, limit],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibrarySearchLibraryFtsConstMeta =>
+      const TaskConstMeta(
+        debugName: "search_library_fts",
+        argNames: ["bookId", "rawQuery", "limit"],
+      );
+
+  @override
+  Future<String> crateApiLibraryUpsertAnnotation(
+      {required UpsertAnnotationInput input}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_box_autoadd_upsert_annotation_input(input, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 22, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_String,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryUpsertAnnotationConstMeta,
+      argValues: [input],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryUpsertAnnotationConstMeta =>
+      const TaskConstMeta(
+        debugName: "upsert_annotation",
+        argNames: ["input"],
+      );
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
+  RustStreamSink<ImportProgress> dco_decode_StreamSink_import_progress_Sse(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -148,9 +857,375 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AnnotationKind dco_decode_annotation_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnnotationKind.values[raw as int];
+  }
+
+  @protected
+  BookCatalogItem dco_decode_book_catalog_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
+    return BookCatalogItem(
+      bookId: dco_decode_String(arr[0]),
+      contentSha256: dco_decode_String(arr[1]),
+      title: dco_decode_String(arr[2]),
+      author: dco_decode_opt_String(arr[3]),
+      language: dco_decode_String(arr[4]),
+      totalSourcePages: dco_decode_u_32(arr[5]),
+      totalChapters: dco_decode_u_32(arr[6]),
+      totalWords: dco_decode_u_32(arr[7]),
+      coverRelPath: dco_decode_opt_String(arr[8]),
+      sourcePdfArchived: dco_decode_bool(arr[9]),
+      reflowRevision: dco_decode_u_32(arr[10]),
+      importedAtMs: dco_decode_i_64(arr[11]),
+      lastOpenedAtMs: dco_decode_opt_box_autoadd_i_64(arr[12]),
+      currentChapterIndex: dco_decode_opt_box_autoadd_u_32(arr[13]),
+      currentBlockId: dco_decode_opt_box_autoadd_u_32(arr[14]),
+      currentUtf16Offset: dco_decode_opt_box_autoadd_u_32(arr[15]),
+      progressRatio: dco_decode_f_64(arr[16]),
+      furthestRatio: dco_decode_f_64(arr[17]),
+      tags: dco_decode_list_String(arr[18]),
+    );
+  }
+
+  @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  DictionaryEntry dco_decode_box_autoadd_dictionary_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_dictionary_entry(raw);
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  StoredReadingAnchor dco_decode_box_autoadd_stored_reading_anchor(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_stored_reading_anchor(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  UpsertAnnotationInput dco_decode_box_autoadd_upsert_annotation_input(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_upsert_annotation_input(raw);
+  }
+
+  @protected
+  DictSense dco_decode_dict_sense(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DictSense(
+      partOfSpeech: dco_decode_String(arr[0]),
+      definition: dco_decode_String(arr[1]),
+      example: dco_decode_opt_String(arr[2]),
+      synonyms: dco_decode_list_String(arr[3]),
+    );
+  }
+
+  @protected
+  DictionaryEntry dco_decode_dictionary_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return DictionaryEntry(
+      headword: dco_decode_String(arr[0]),
+      queriedWord: dco_decode_String(arr[1]),
+      ipa: dco_decode_opt_String(arr[2]),
+      etymology: dco_decode_opt_String(arr[3]),
+      senses: dco_decode_list_dict_sense(arr[4]),
+    );
+  }
+
+  @protected
+  ExportResult dco_decode_export_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ExportResult(
+      outputPath: dco_decode_String(arr[0]),
+      sizeBytes: dco_decode_u_64(arr[1]),
+    );
+  }
+
+  @protected
+  double dco_decode_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  double dco_decode_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  FtsSearchHit dco_decode_fts_search_hit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return FtsSearchHit(
+      bookId: dco_decode_String(arr[0]),
+      chapterIndex: dco_decode_u_32(arr[1]),
+      blockId: dco_decode_u_32(arr[2]),
+      snippet: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  ImportProgress dco_decode_import_progress(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return ImportProgress(
+      stage: dco_decode_String(arr[0]),
+      currentPage: dco_decode_u_32(arr[1]),
+      totalPages: dco_decode_u_32(arr[2]),
+      bookId: dco_decode_String(arr[3]),
+      pendingOcrPages: dco_decode_list_prim_u_32_strict(arr[4]),
+    );
+  }
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<BookCatalogItem> dco_decode_list_book_catalog_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_book_catalog_item).toList();
+  }
+
+  @protected
+  List<DictSense> dco_decode_list_dict_sense(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_dict_sense).toList();
+  }
+
+  @protected
+  List<FtsSearchHit> dco_decode_list_fts_search_hit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fts_search_hit).toList();
+  }
+
+  @protected
+  List<OcrPageInput> dco_decode_list_ocr_page_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_ocr_page_input).toList();
+  }
+
+  @protected
+  List<OcrWordBox> dco_decode_list_ocr_word_box(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_ocr_word_box).toList();
+  }
+
+  @protected
+  List<OplogEntry> dco_decode_list_oplog_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_oplog_entry).toList();
+  }
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint32List;
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  List<StoredHighlight> dco_decode_list_stored_highlight(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_stored_highlight).toList();
+  }
+
+  @protected
+  OcrPageInput dco_decode_ocr_page_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return OcrPageInput(
+      pageIndex: dco_decode_u_32(arr[0]),
+      pageWidthPt: dco_decode_f_32(arr[1]),
+      pageHeightPt: dco_decode_f_32(arr[2]),
+      words: dco_decode_list_ocr_word_box(arr[3]),
+    );
+  }
+
+  @protected
+  OcrWordBox dco_decode_ocr_word_box(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return OcrWordBox(
+      text: dco_decode_String(arr[0]),
+      x0: dco_decode_f_32(arr[1]),
+      y0: dco_decode_f_32(arr[2]),
+      x1: dco_decode_f_32(arr[3]),
+      y1: dco_decode_f_32(arr[4]),
+      confidence: dco_decode_f_32(arr[5]),
+    );
+  }
+
+  @protected
+  OplogEntityType dco_decode_oplog_entity_type(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return OplogEntityType.values[raw as int];
+  }
+
+  @protected
+  OplogEntry dco_decode_oplog_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return OplogEntry(
+      hlc: dco_decode_String(arr[0]),
+      entityType: dco_decode_oplog_entity_type(arr[1]),
+      entityId: dco_decode_String(arr[2]),
+      opType: dco_decode_oplog_op_type(arr[3]),
+      payloadJson: dco_decode_String(arr[4]),
+    );
+  }
+
+  @protected
+  OplogOpType dco_decode_oplog_op_type(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return OplogOpType.values[raw as int];
+  }
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  DictionaryEntry? dco_decode_opt_box_autoadd_dictionary_entry(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_dictionary_entry(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  StoredReadingAnchor? dco_decode_opt_box_autoadd_stored_reading_anchor(
+      dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_stored_reading_anchor(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  StoredHighlight dco_decode_stored_highlight(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return StoredHighlight(
+      annotationId: dco_decode_String(arr[0]),
+      bookId: dco_decode_String(arr[1]),
+      kind: dco_decode_annotation_kind(arr[2]),
+      chapterIndex: dco_decode_u_32(arr[3]),
+      startBlockId: dco_decode_u_32(arr[4]),
+      startUtf16: dco_decode_u_32(arr[5]),
+      endBlockId: dco_decode_u_32(arr[6]),
+      endUtf16: dco_decode_u_32(arr[7]),
+      quotedText: dco_decode_String(arr[8]),
+      noteMarkdown: dco_decode_opt_String(arr[9]),
+      colorToken: dco_decode_String(arr[10]),
+      sourceAnchorsJson: dco_decode_String(arr[11]),
+      createdAtMs: dco_decode_i_64(arr[12]),
+      updatedAtHlc: dco_decode_String(arr[13]),
+    );
+  }
+
+  @protected
+  StoredReadingAnchor dco_decode_stored_reading_anchor(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return StoredReadingAnchor(
+      bookId: dco_decode_String(arr[0]),
+      chapterIndex: dco_decode_u_32(arr[1]),
+      blockId: dco_decode_u_32(arr[2]),
+      utf16Offset: dco_decode_u_32(arr[3]),
+      progressRatio: dco_decode_f_64(arr[4]),
+      furthestRatio: dco_decode_f_64(arr[5]),
+      sourceAnchorJson: dco_decode_opt_String(arr[6]),
+      updatedAtHlc: dco_decode_String(arr[7]),
+      updatedByDevice: dco_decode_String(arr[8]),
+    );
+  }
+
+  @protected
+  int dco_decode_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
   }
 
   @protected
@@ -166,6 +1241,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UpsertAnnotationInput dco_decode_upsert_annotation_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    return UpsertAnnotationInput(
+      annotationId: dco_decode_String(arr[0]),
+      bookId: dco_decode_String(arr[1]),
+      kind: dco_decode_annotation_kind(arr[2]),
+      chapterIndex: dco_decode_u_32(arr[3]),
+      startBlockId: dco_decode_u_32(arr[4]),
+      startUtf16: dco_decode_u_32(arr[5]),
+      endBlockId: dco_decode_u_32(arr[6]),
+      endUtf16: dco_decode_u_32(arr[7]),
+      quotedText: dco_decode_String(arr[8]),
+      noteMarkdown: dco_decode_opt_String(arr[9]),
+      colorToken: dco_decode_String(arr[10]),
+      sourceAnchorsJson: dco_decode_String(arr[11]),
+      createdAtMs: dco_decode_i_64(arr[12]),
+    );
+  }
+
+  @protected
+  XRayFrame dco_decode_x_ray_frame(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return XRayFrame(
+      width: dco_decode_u_32(arr[0]),
+      height: dco_decode_u_32(arr[1]),
+      rgbaBytes: dco_decode_list_prim_u_8_strict(arr[2]),
+    );
+  }
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
+  RustStreamSink<ImportProgress> sse_decode_StreamSink_import_progress_Sse(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
@@ -173,10 +1298,489 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AnnotationKind sse_decode_annotation_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AnnotationKind.values[inner];
+  }
+
+  @protected
+  BookCatalogItem sse_decode_book_catalog_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_bookId = sse_decode_String(deserializer);
+    var var_contentSha256 = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_author = sse_decode_opt_String(deserializer);
+    var var_language = sse_decode_String(deserializer);
+    var var_totalSourcePages = sse_decode_u_32(deserializer);
+    var var_totalChapters = sse_decode_u_32(deserializer);
+    var var_totalWords = sse_decode_u_32(deserializer);
+    var var_coverRelPath = sse_decode_opt_String(deserializer);
+    var var_sourcePdfArchived = sse_decode_bool(deserializer);
+    var var_reflowRevision = sse_decode_u_32(deserializer);
+    var var_importedAtMs = sse_decode_i_64(deserializer);
+    var var_lastOpenedAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_currentChapterIndex = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_currentBlockId = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_currentUtf16Offset = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_progressRatio = sse_decode_f_64(deserializer);
+    var var_furthestRatio = sse_decode_f_64(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    return BookCatalogItem(
+        bookId: var_bookId,
+        contentSha256: var_contentSha256,
+        title: var_title,
+        author: var_author,
+        language: var_language,
+        totalSourcePages: var_totalSourcePages,
+        totalChapters: var_totalChapters,
+        totalWords: var_totalWords,
+        coverRelPath: var_coverRelPath,
+        sourcePdfArchived: var_sourcePdfArchived,
+        reflowRevision: var_reflowRevision,
+        importedAtMs: var_importedAtMs,
+        lastOpenedAtMs: var_lastOpenedAtMs,
+        currentChapterIndex: var_currentChapterIndex,
+        currentBlockId: var_currentBlockId,
+        currentUtf16Offset: var_currentUtf16Offset,
+        progressRatio: var_progressRatio,
+        furthestRatio: var_furthestRatio,
+        tags: var_tags);
+  }
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  DictionaryEntry sse_decode_box_autoadd_dictionary_entry(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_dictionary_entry(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  StoredReadingAnchor sse_decode_box_autoadd_stored_reading_anchor(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_stored_reading_anchor(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  UpsertAnnotationInput sse_decode_box_autoadd_upsert_annotation_input(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_upsert_annotation_input(deserializer));
+  }
+
+  @protected
+  DictSense sse_decode_dict_sense(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_partOfSpeech = sse_decode_String(deserializer);
+    var var_definition = sse_decode_String(deserializer);
+    var var_example = sse_decode_opt_String(deserializer);
+    var var_synonyms = sse_decode_list_String(deserializer);
+    return DictSense(
+        partOfSpeech: var_partOfSpeech,
+        definition: var_definition,
+        example: var_example,
+        synonyms: var_synonyms);
+  }
+
+  @protected
+  DictionaryEntry sse_decode_dictionary_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_headword = sse_decode_String(deserializer);
+    var var_queriedWord = sse_decode_String(deserializer);
+    var var_ipa = sse_decode_opt_String(deserializer);
+    var var_etymology = sse_decode_opt_String(deserializer);
+    var var_senses = sse_decode_list_dict_sense(deserializer);
+    return DictionaryEntry(
+        headword: var_headword,
+        queriedWord: var_queriedWord,
+        ipa: var_ipa,
+        etymology: var_etymology,
+        senses: var_senses);
+  }
+
+  @protected
+  ExportResult sse_decode_export_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_outputPath = sse_decode_String(deserializer);
+    var var_sizeBytes = sse_decode_u_64(deserializer);
+    return ExportResult(outputPath: var_outputPath, sizeBytes: var_sizeBytes);
+  }
+
+  @protected
+  double sse_decode_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat32();
+  }
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat64();
+  }
+
+  @protected
+  FtsSearchHit sse_decode_fts_search_hit(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_bookId = sse_decode_String(deserializer);
+    var var_chapterIndex = sse_decode_u_32(deserializer);
+    var var_blockId = sse_decode_u_32(deserializer);
+    var var_snippet = sse_decode_String(deserializer);
+    return FtsSearchHit(
+        bookId: var_bookId,
+        chapterIndex: var_chapterIndex,
+        blockId: var_blockId,
+        snippet: var_snippet);
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  ImportProgress sse_decode_import_progress(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_stage = sse_decode_String(deserializer);
+    var var_currentPage = sse_decode_u_32(deserializer);
+    var var_totalPages = sse_decode_u_32(deserializer);
+    var var_bookId = sse_decode_String(deserializer);
+    var var_pendingOcrPages = sse_decode_list_prim_u_32_strict(deserializer);
+    return ImportProgress(
+        stage: var_stage,
+        currentPage: var_currentPage,
+        totalPages: var_totalPages,
+        bookId: var_bookId,
+        pendingOcrPages: var_pendingOcrPages);
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BookCatalogItem> sse_decode_list_book_catalog_item(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BookCatalogItem>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_book_catalog_item(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DictSense> sse_decode_list_dict_sense(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DictSense>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_dict_sense(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FtsSearchHit> sse_decode_list_fts_search_hit(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FtsSearchHit>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fts_search_hit(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<OcrPageInput> sse_decode_list_ocr_page_input(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <OcrPageInput>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_ocr_page_input(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<OcrWordBox> sse_decode_list_ocr_word_box(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <OcrWordBox>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_ocr_word_box(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<OplogEntry> sse_decode_list_oplog_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <OplogEntry>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_oplog_entry(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint32List(len_);
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<StoredHighlight> sse_decode_list_stored_highlight(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <StoredHighlight>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_stored_highlight(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  OcrPageInput sse_decode_ocr_page_input(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_pageIndex = sse_decode_u_32(deserializer);
+    var var_pageWidthPt = sse_decode_f_32(deserializer);
+    var var_pageHeightPt = sse_decode_f_32(deserializer);
+    var var_words = sse_decode_list_ocr_word_box(deserializer);
+    return OcrPageInput(
+        pageIndex: var_pageIndex,
+        pageWidthPt: var_pageWidthPt,
+        pageHeightPt: var_pageHeightPt,
+        words: var_words);
+  }
+
+  @protected
+  OcrWordBox sse_decode_ocr_word_box(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_x0 = sse_decode_f_32(deserializer);
+    var var_y0 = sse_decode_f_32(deserializer);
+    var var_x1 = sse_decode_f_32(deserializer);
+    var var_y1 = sse_decode_f_32(deserializer);
+    var var_confidence = sse_decode_f_32(deserializer);
+    return OcrWordBox(
+        text: var_text,
+        x0: var_x0,
+        y0: var_y0,
+        x1: var_x1,
+        y1: var_y1,
+        confidence: var_confidence);
+  }
+
+  @protected
+  OplogEntityType sse_decode_oplog_entity_type(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return OplogEntityType.values[inner];
+  }
+
+  @protected
+  OplogEntry sse_decode_oplog_entry(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_hlc = sse_decode_String(deserializer);
+    var var_entityType = sse_decode_oplog_entity_type(deserializer);
+    var var_entityId = sse_decode_String(deserializer);
+    var var_opType = sse_decode_oplog_op_type(deserializer);
+    var var_payloadJson = sse_decode_String(deserializer);
+    return OplogEntry(
+        hlc: var_hlc,
+        entityType: var_entityType,
+        entityId: var_entityId,
+        opType: var_opType,
+        payloadJson: var_payloadJson);
+  }
+
+  @protected
+  OplogOpType sse_decode_oplog_op_type(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return OplogOpType.values[inner];
+  }
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  DictionaryEntry? sse_decode_opt_box_autoadd_dictionary_entry(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_dictionary_entry(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  StoredReadingAnchor? sse_decode_opt_box_autoadd_stored_reading_anchor(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_stored_reading_anchor(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  StoredHighlight sse_decode_stored_highlight(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_annotationId = sse_decode_String(deserializer);
+    var var_bookId = sse_decode_String(deserializer);
+    var var_kind = sse_decode_annotation_kind(deserializer);
+    var var_chapterIndex = sse_decode_u_32(deserializer);
+    var var_startBlockId = sse_decode_u_32(deserializer);
+    var var_startUtf16 = sse_decode_u_32(deserializer);
+    var var_endBlockId = sse_decode_u_32(deserializer);
+    var var_endUtf16 = sse_decode_u_32(deserializer);
+    var var_quotedText = sse_decode_String(deserializer);
+    var var_noteMarkdown = sse_decode_opt_String(deserializer);
+    var var_colorToken = sse_decode_String(deserializer);
+    var var_sourceAnchorsJson = sse_decode_String(deserializer);
+    var var_createdAtMs = sse_decode_i_64(deserializer);
+    var var_updatedAtHlc = sse_decode_String(deserializer);
+    return StoredHighlight(
+        annotationId: var_annotationId,
+        bookId: var_bookId,
+        kind: var_kind,
+        chapterIndex: var_chapterIndex,
+        startBlockId: var_startBlockId,
+        startUtf16: var_startUtf16,
+        endBlockId: var_endBlockId,
+        endUtf16: var_endUtf16,
+        quotedText: var_quotedText,
+        noteMarkdown: var_noteMarkdown,
+        colorToken: var_colorToken,
+        sourceAnchorsJson: var_sourceAnchorsJson,
+        createdAtMs: var_createdAtMs,
+        updatedAtHlc: var_updatedAtHlc);
+  }
+
+  @protected
+  StoredReadingAnchor sse_decode_stored_reading_anchor(
+      SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_bookId = sse_decode_String(deserializer);
+    var var_chapterIndex = sse_decode_u_32(deserializer);
+    var var_blockId = sse_decode_u_32(deserializer);
+    var var_utf16Offset = sse_decode_u_32(deserializer);
+    var var_progressRatio = sse_decode_f_64(deserializer);
+    var var_furthestRatio = sse_decode_f_64(deserializer);
+    var var_sourceAnchorJson = sse_decode_opt_String(deserializer);
+    var var_updatedAtHlc = sse_decode_String(deserializer);
+    var var_updatedByDevice = sse_decode_String(deserializer);
+    return StoredReadingAnchor(
+        bookId: var_bookId,
+        chapterIndex: var_chapterIndex,
+        blockId: var_blockId,
+        utf16Offset: var_utf16Offset,
+        progressRatio: var_progressRatio,
+        furthestRatio: var_furthestRatio,
+        sourceAnchorJson: var_sourceAnchorJson,
+        updatedAtHlc: var_updatedAtHlc,
+        updatedByDevice: var_updatedByDevice);
+  }
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint32();
+  }
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getBigUint64();
   }
 
   @protected
@@ -191,15 +1795,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
+  UpsertAnnotationInput sse_decode_upsert_annotation_input(
+      SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
+    var var_annotationId = sse_decode_String(deserializer);
+    var var_bookId = sse_decode_String(deserializer);
+    var var_kind = sse_decode_annotation_kind(deserializer);
+    var var_chapterIndex = sse_decode_u_32(deserializer);
+    var var_startBlockId = sse_decode_u_32(deserializer);
+    var var_startUtf16 = sse_decode_u_32(deserializer);
+    var var_endBlockId = sse_decode_u_32(deserializer);
+    var var_endUtf16 = sse_decode_u_32(deserializer);
+    var var_quotedText = sse_decode_String(deserializer);
+    var var_noteMarkdown = sse_decode_opt_String(deserializer);
+    var var_colorToken = sse_decode_String(deserializer);
+    var var_sourceAnchorsJson = sse_decode_String(deserializer);
+    var var_createdAtMs = sse_decode_i_64(deserializer);
+    return UpsertAnnotationInput(
+        annotationId: var_annotationId,
+        bookId: var_bookId,
+        kind: var_kind,
+        chapterIndex: var_chapterIndex,
+        startBlockId: var_startBlockId,
+        startUtf16: var_startUtf16,
+        endBlockId: var_endBlockId,
+        endUtf16: var_endUtf16,
+        quotedText: var_quotedText,
+        noteMarkdown: var_noteMarkdown,
+        colorToken: var_colorToken,
+        sourceAnchorsJson: var_sourceAnchorsJson,
+        createdAtMs: var_createdAtMs);
   }
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
+  XRayFrame sse_decode_x_ray_frame(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
+    var var_width = sse_decode_u_32(deserializer);
+    var var_height = sse_decode_u_32(deserializer);
+    var var_rgbaBytes = sse_decode_list_prim_u_8_strict(deserializer);
+    return XRayFrame(
+        width: var_width, height: var_height, rgbaBytes: var_rgbaBytes);
+  }
+
+  @protected
+  void sse_encode_AnyhowException(
+      AnyhowException self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_StreamSink_import_progress_Sse(
+      RustStreamSink<ImportProgress> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+        self.setupAndSerialize(
+            codec: SseCodec(
+          decodeSuccessData: sse_decode_import_progress,
+          decodeErrorData: sse_decode_AnyhowException,
+        )),
+        serializer);
   }
 
   @protected
@@ -209,11 +1864,384 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_annotation_kind(
+      AnnotationKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_book_catalog_item(
+      BookCatalogItem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.bookId, serializer);
+    sse_encode_String(self.contentSha256, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_opt_String(self.author, serializer);
+    sse_encode_String(self.language, serializer);
+    sse_encode_u_32(self.totalSourcePages, serializer);
+    sse_encode_u_32(self.totalChapters, serializer);
+    sse_encode_u_32(self.totalWords, serializer);
+    sse_encode_opt_String(self.coverRelPath, serializer);
+    sse_encode_bool(self.sourcePdfArchived, serializer);
+    sse_encode_u_32(self.reflowRevision, serializer);
+    sse_encode_i_64(self.importedAtMs, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.lastOpenedAtMs, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.currentChapterIndex, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.currentBlockId, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.currentUtf16Offset, serializer);
+    sse_encode_f_64(self.progressRatio, serializer);
+    sse_encode_f_64(self.furthestRatio, serializer);
+    sse_encode_list_String(self.tags, serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_dictionary_entry(
+      DictionaryEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_dictionary_entry(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+      PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_stored_reading_anchor(
+      StoredReadingAnchor self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_stored_reading_anchor(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_upsert_annotation_input(
+      UpsertAnnotationInput self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_upsert_annotation_input(self, serializer);
+  }
+
+  @protected
+  void sse_encode_dict_sense(DictSense self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.partOfSpeech, serializer);
+    sse_encode_String(self.definition, serializer);
+    sse_encode_opt_String(self.example, serializer);
+    sse_encode_list_String(self.synonyms, serializer);
+  }
+
+  @protected
+  void sse_encode_dictionary_entry(
+      DictionaryEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.headword, serializer);
+    sse_encode_String(self.queriedWord, serializer);
+    sse_encode_opt_String(self.ipa, serializer);
+    sse_encode_opt_String(self.etymology, serializer);
+    sse_encode_list_dict_sense(self.senses, serializer);
+  }
+
+  @protected
+  void sse_encode_export_result(ExportResult self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.outputPath, serializer);
+    sse_encode_u_64(self.sizeBytes, serializer);
+  }
+
+  @protected
+  void sse_encode_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat32(self);
+  }
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat64(self);
+  }
+
+  @protected
+  void sse_encode_fts_search_hit(FtsSearchHit self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.bookId, serializer);
+    sse_encode_u_32(self.chapterIndex, serializer);
+    sse_encode_u_32(self.blockId, serializer);
+    sse_encode_String(self.snippet, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_import_progress(
+      ImportProgress self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.stage, serializer);
+    sse_encode_u_32(self.currentPage, serializer);
+    sse_encode_u_32(self.totalPages, serializer);
+    sse_encode_String(self.bookId, serializer);
+    sse_encode_list_prim_u_32_strict(self.pendingOcrPages, serializer);
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_book_catalog_item(
+      List<BookCatalogItem> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_book_catalog_item(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_dict_sense(
+      List<DictSense> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_dict_sense(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fts_search_hit(
+      List<FtsSearchHit> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fts_search_hit(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_ocr_page_input(
+      List<OcrPageInput> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ocr_page_input(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_ocr_word_box(
+      List<OcrWordBox> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_ocr_word_box(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_oplog_entry(
+      List<OplogEntry> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_oplog_entry(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+      Uint32List self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
       Uint8List self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_stored_highlight(
+      List<StoredHighlight> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_stored_highlight(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_ocr_page_input(OcrPageInput self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.pageIndex, serializer);
+    sse_encode_f_32(self.pageWidthPt, serializer);
+    sse_encode_f_32(self.pageHeightPt, serializer);
+    sse_encode_list_ocr_word_box(self.words, serializer);
+  }
+
+  @protected
+  void sse_encode_ocr_word_box(OcrWordBox self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_f_32(self.x0, serializer);
+    sse_encode_f_32(self.y0, serializer);
+    sse_encode_f_32(self.x1, serializer);
+    sse_encode_f_32(self.y1, serializer);
+    sse_encode_f_32(self.confidence, serializer);
+  }
+
+  @protected
+  void sse_encode_oplog_entity_type(
+      OplogEntityType self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_oplog_entry(OplogEntry self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.hlc, serializer);
+    sse_encode_oplog_entity_type(self.entityType, serializer);
+    sse_encode_String(self.entityId, serializer);
+    sse_encode_oplog_op_type(self.opType, serializer);
+    sse_encode_String(self.payloadJson, serializer);
+  }
+
+  @protected
+  void sse_encode_oplog_op_type(OplogOpType self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_dictionary_entry(
+      DictionaryEntry? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_dictionary_entry(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+      PlatformInt64? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_stored_reading_anchor(
+      StoredReadingAnchor? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_stored_reading_anchor(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_stored_highlight(
+      StoredHighlight self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.annotationId, serializer);
+    sse_encode_String(self.bookId, serializer);
+    sse_encode_annotation_kind(self.kind, serializer);
+    sse_encode_u_32(self.chapterIndex, serializer);
+    sse_encode_u_32(self.startBlockId, serializer);
+    sse_encode_u_32(self.startUtf16, serializer);
+    sse_encode_u_32(self.endBlockId, serializer);
+    sse_encode_u_32(self.endUtf16, serializer);
+    sse_encode_String(self.quotedText, serializer);
+    sse_encode_opt_String(self.noteMarkdown, serializer);
+    sse_encode_String(self.colorToken, serializer);
+    sse_encode_String(self.sourceAnchorsJson, serializer);
+    sse_encode_i_64(self.createdAtMs, serializer);
+    sse_encode_String(self.updatedAtHlc, serializer);
+  }
+
+  @protected
+  void sse_encode_stored_reading_anchor(
+      StoredReadingAnchor self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.bookId, serializer);
+    sse_encode_u_32(self.chapterIndex, serializer);
+    sse_encode_u_32(self.blockId, serializer);
+    sse_encode_u_32(self.utf16Offset, serializer);
+    sse_encode_f_64(self.progressRatio, serializer);
+    sse_encode_f_64(self.furthestRatio, serializer);
+    sse_encode_opt_String(self.sourceAnchorJson, serializer);
+    sse_encode_String(self.updatedAtHlc, serializer);
+    sse_encode_String(self.updatedByDevice, serializer);
+  }
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint32(self);
+  }
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putBigUint64(self);
   }
 
   @protected
@@ -228,14 +2256,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
+  void sse_encode_upsert_annotation_input(
+      UpsertAnnotationInput self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
+    sse_encode_String(self.annotationId, serializer);
+    sse_encode_String(self.bookId, serializer);
+    sse_encode_annotation_kind(self.kind, serializer);
+    sse_encode_u_32(self.chapterIndex, serializer);
+    sse_encode_u_32(self.startBlockId, serializer);
+    sse_encode_u_32(self.startUtf16, serializer);
+    sse_encode_u_32(self.endBlockId, serializer);
+    sse_encode_u_32(self.endUtf16, serializer);
+    sse_encode_String(self.quotedText, serializer);
+    sse_encode_opt_String(self.noteMarkdown, serializer);
+    sse_encode_String(self.colorToken, serializer);
+    sse_encode_String(self.sourceAnchorsJson, serializer);
+    sse_encode_i_64(self.createdAtMs, serializer);
   }
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
+  void sse_encode_x_ray_frame(XRayFrame self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
+    sse_encode_u_32(self.width, serializer);
+    sse_encode_u_32(self.height, serializer);
+    sse_encode_list_prim_u_8_strict(self.rgbaBytes, serializer);
   }
 }
