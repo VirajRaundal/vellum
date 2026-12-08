@@ -43,11 +43,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  # Uncomment dictionary and font assets once compiled/bundled into assets/:
-  # assets:
-  #   - assets/dictionaries/en_dehyphen.fst.zst
-  #   - assets/dictionaries/vellum_en_dict.db
-  #
+  assets:
+    - assets/dictionaries/
+  # Uncomment font assets once bundled into assets/fonts/:
   # fonts:
   #   - family: Literata
   #     fonts:

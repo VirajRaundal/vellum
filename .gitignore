@@ -49,3 +49,4 @@ android/app/src/main/jniLibs/
 ios/Frameworks/pdfium.xcframework/
 rust/target/pdfium/
 rust/vellum_out/
+assets/dictionaries/*.db

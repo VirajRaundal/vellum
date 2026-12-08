@@ -105,6 +105,9 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
     final target = (state.currentVirtualIndex + delta)
         .clamp(0, state.virtualPages.length - 1);
     if (target == state.currentVirtualIndex) return;
+    if (_hudVisible) {
+      setState(() => _hudVisible = false);
+    }
     if (state.committedTypography.turnMode == PageTurnMode.instant) {
       controller.jumpToPage(target);
     } else {
@@ -547,6 +550,9 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                               : const VellumPagePhysics()),
                       itemCount: state.virtualPages.length,
                       onPageChanged: (index) async {
+                        if (_hudVisible && mounted) {
+                          setState(() => _hudVisible = false);
+                        }
                         final rebased =
                             await controller.onVirtualPageSettled(index);
                         if (rebased != null && mounted) {
@@ -571,38 +577,88 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                     ),
                   ),
 
-                  // Minimalist reading footer
-                  Positioned(
-                    left: state.committedTypography.horizontalMargin,
-                    right: state.committedTypography.horizontalMargin,
-                    bottom: 8,
-                    child: IgnorePointer(
+                  // Minimalist reading footer + always-accessible controls toggle button
+                  if (!state.isScrubbingTypography && _activeSelection == null)
+                    Positioned(
+                      left: state.committedTypography.horizontalMargin,
+                      right: state.committedTypography.horizontalMargin,
+                      bottom: 4,
                       child: SafeArea(
                         top: false,
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '${state.minutesLeftInChapter} min left in chapter',
-                              style: TextStyle(
-                                color: palette.mutedForeground,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
+                            IgnorePointer(
+                              child: Text(
+                                '${state.minutesLeftInChapter} min left in chapter',
+                                style: TextStyle(
+                                  color: palette.mutedForeground,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
-                            Text(
-                              '${state.currentChapterPageNumber}/${state.currentChapterTotalPages} · ${(state.bookProgressRatio * 100).round()}%',
-                              style: TextStyle(
-                                color: palette.mutedForeground,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
+                            Tooltip(
+                              message: _hudVisible
+                                  ? 'Hide controls'
+                                  : 'Show controls',
+                              child: InkWell(
+                                key: const ValueKey('reader_hud_toggle_btn'),
+                                onTap: () =>
+                                    setState(() => _hudVisible = !_hudVisible),
+                                borderRadius: BorderRadius.circular(16),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 160),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _hudVisible
+                                          ? palette.accent.withValues(alpha: 0.16)
+                                          : palette.hudSurface
+                                              .withValues(alpha: 0.72),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: _hudVisible
+                                            ? palette.accent
+                                                .withValues(alpha: 0.45)
+                                            : palette.mutedForeground
+                                                .withValues(alpha: 0.24),
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      _hudVisible
+                                          ? Icons.close_rounded
+                                          : Icons.more_horiz_rounded,
+                                      size: 16,
+                                      color: _hudVisible
+                                          ? palette.accent
+                                          : palette.mutedForeground,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IgnorePointer(
+                              child: Text(
+                                '${state.currentChapterPageNumber}/${state.currentChapterTotalPages} · ${(state.bookProgressRatio * 100).round()}%',
+                                style: TextStyle(
+                                  color: palette.mutedForeground,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ),
 
                   // 120fps Anchor-Locked live preview during Reflow slider drag
                   if (state.isScrubbingTypography &&
@@ -990,7 +1046,7 @@ class _FloatingGlassHud extends StatelessWidget {
                 child: SafeArea(
                   top: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 46),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(18),
                       child: BackdropFilter(

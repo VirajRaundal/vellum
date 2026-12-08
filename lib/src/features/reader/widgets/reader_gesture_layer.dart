@@ -117,7 +117,7 @@ class _ReaderGestureLayerState extends State<ReaderGestureLayer> {
     final dx = details.localPosition.dx;
     if (dx < width * 0.25) {
       widget.onPreviousPage();
-    } else if (dx < width * 0.50) {
+    } else if (dx < width * 0.65) {
       widget.onToggleHud();
     } else {
       widget.onNextPage();

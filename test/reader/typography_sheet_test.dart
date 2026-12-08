@@ -118,12 +118,16 @@ void main() {
     await tester.pump();
     expect(prevCount, 1);
 
-    // Center 25% -> toggle HUD
+    // Center zones (both 0.35 and 0.50) -> toggle HUD
     await tester.tapAt(const Offset(140, 300));
     await tester.pump();
     expect(hudToggleCount, 1);
 
-    // Right 50% -> next page
+    await tester.tapAt(const Offset(200, 300));
+    await tester.pump();
+    expect(hudToggleCount, 2);
+
+    // Right edge (>= 0.65) -> next page
     await tester.tapAt(const Offset(300, 300));
     await tester.pump();
     expect(nextCount, 1);
@@ -135,12 +139,12 @@ void main() {
     expect(nextCount, 1);
     blockContentHit = false;
 
-    // HUD visible dismisses HUD even on Right 50% tap
+    // HUD visible dismisses HUD even on Right tap
     hudVisible = true;
     await pumpLayer();
     await tester.tapAt(const Offset(320, 300));
     await tester.pump();
-    expect(hudToggleCount, 2);
+    expect(hudToggleCount, 3);
     expect(nextCount, 1);
     hudVisible = false;
     await pumpLayer();
