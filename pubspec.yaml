@@ -1,0 +1,61 @@
+name: vellum
+description: Offline 120fps PDF-to-Reflow Book Reader
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Rust FFI Bridge (v2)
+  flutter_rust_bridge: 2.12.0
+  vellum_core:
+    path: rust_builder
+
+  # State & Navigation
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.6.0
+
+  # Local Filesystem, OS File Import & Offline Export Sharing
+  path_provider: ^2.1.5
+  path: ^1.9.1
+  file_picker: ^8.1.7
+  receive_sharing_intent: 1.8.1
+  share_plus: ^10.1.4
+
+  # Fast Binary Serialization for Dart PageSlice Cache
+  msgpack_dart: ^1.0.1
+
+  # Reader Ergonomics
+  screen_brightness: ^2.1.0
+  wakelock_plus: ^1.2.10
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  integration_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/dictionaries/en_dehyphen.fst.zst
+    - assets/dictionaries/vellum_en_dict.db
+
+  fonts:
+    - family: Literata
+      fonts:
+        - asset: assets/fonts/Literata-VariableFont_opsz,wght.ttf
+        - asset: assets/fonts/Literata-Italic-VariableFont_opsz,wght.ttf
+          style: italic
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-VariableFont_opsz,wght.ttf
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-VariableFont_wght.ttf
