@@ -5,6 +5,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:vellum/src/core/storage/asset_unpacker.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/library/library_screen.dart';
+import 'package:vellum/src/features/library/ocr_coordinator.dart';
+import 'package:vellum/src/features/library/share_intent_wrapper.dart';
+import 'package:vellum/src/features/library/state/library_controller.dart';
 import 'package:vellum/src/rust/api/dictionary.dart' as rust_dict;
 import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/api/library.dart' as rust_lib;
@@ -25,7 +28,26 @@ Future<void> main() async {
       rust_engine.initDehyphenDictionary(fstZstPath: unpacked.dehyphenFstPath!),
   ]);
 
-  runApp(const ProviderScope(child: VellumApp()));
+  runApp(
+    ProviderScope(
+      overrides: [
+        pendingOcrHookProvider.overrideWith((ref) {
+          final coordinator = ref.read(ocrCoordinatorProvider);
+          return (bookId, booksRootDir, pages) {
+            coordinator.runProgressiveOcr(
+              bookId: bookId,
+              booksRootDir: booksRootDir,
+              pendingOcrPages: pages,
+              onBatchCommitted: () {
+                ref.read(libraryControllerProvider.notifier).refreshBooks();
+              },
+            );
+          };
+        }),
+      ],
+      child: const VellumApp(),
+    ),
+  );
 }
 
 class VellumApp extends ConsumerWidget {
@@ -46,7 +68,7 @@ class VellumApp extends ConsumerWidget {
         ),
         useMaterial3: true,
       ),
-      home: const BookshelfLibraryScreen(),
+      home: const ShareIntentWrapper(child: BookshelfLibraryScreen()),
     );
   }
 }
