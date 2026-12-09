@@ -147,22 +147,32 @@ fn interleave_hybrid_figures(
     text_blocks: Vec<SemanticBlock>,
     figures: Vec<(u32, f32, ExtractedHybridFigure)>,
 ) -> Vec<SemanticBlock> {
-    let mut combined: Vec<(u32, f32, SemanticBlock)> = text_blocks
-        .into_iter()
-        .map(|b| {
-            let (p, y) = b
-                .source_map()
-                .first()
-                .map(|a| (a.page, a.rect.y0))
-                .unwrap_or((0, 0.0));
-            (p, y, b)
-        })
-        .collect();
+    let mut combined: Vec<(u32, f32, usize, SemanticBlock)> = Vec::with_capacity(
+        text_blocks.len() + figures.len(),
+    );
+    let mut last_page = 0u32;
+    let mut last_y = 0.0f32;
+    let mut seq = 0usize;
+
+    for b in text_blocks {
+        let (p, y) = if let Some(a) = b.source_map().first() {
+            last_page = a.page;
+            last_y = a.rect.y0;
+            (a.page, a.rect.y0)
+        } else {
+            // Preserve narrative position for source_map-less blocks (e.g. SceneBreak).
+            last_y = (last_y + 0.0001).min(1.0);
+            (last_page, last_y)
+        };
+        combined.push((p, y, seq, b));
+        seq += 1;
+    }
 
     for (page_idx, y0, fig) in figures {
         combined.push((
             page_idx,
             y0,
+            seq,
             SemanticBlock::HybridFigure {
                 id: 0,
                 kind: fig.region.kind,
@@ -177,17 +187,26 @@ fn interleave_hybrid_figures(
                 }],
             },
         ));
+        seq += 1;
     }
 
-    combined.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-    combined
-        .into_iter()
-        .enumerate()
-        .map(|(i, (_, _, mut blk))| {
-            blk.set_id((i + 1) as u32);
-            blk
-        })
-        .collect()
+    combined.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    let mut out: Vec<SemanticBlock> = Vec::with_capacity(combined.len());
+    for (_, _, _, mut blk) in combined {
+        if matches!(blk, SemanticBlock::SceneBreak { .. })
+            && matches!(out.last(), Some(SemanticBlock::SceneBreak { .. }))
+        {
+            continue;
+        }
+        blk.set_id((out.len() + 1) as u32);
+        out.push(blk);
+    }
+    out
 }
 
 fn annotate_blocks(

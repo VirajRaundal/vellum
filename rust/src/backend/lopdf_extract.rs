@@ -856,7 +856,7 @@ impl<'a> PageContentExtractor<'a> {
                 // Positive number shifts left (tightens), negative shifts right (widens).
                 let shift_t = -(adj / 1000.0) * gs.font_size.abs() * gs.th;
                 // Wide positive rightward gap indicates a word boundary / column split.
-                if adj <= -180.0 {
+                if adj <= -140.0 {
                     self.push_span(&run_text, &font, gs, run_start_tm, run_adv_t);
                     run_text.clear();
                     run_adv_t = 0.0;
@@ -893,7 +893,7 @@ impl<'a> PageContentExtractor<'a> {
         start_tm: [f32; 6],
         adv_t: f32,
     ) {
-        if text.is_empty() || text.chars().all(|c| c == ' ') {
+        if text.is_empty() {
             return;
         }
         let m = mul_matrix(start_tm, gs.ctm);
@@ -911,6 +911,18 @@ impl<'a> PageContentExtractor<'a> {
         let max_y = y0_u.max(y1_u).max(y2_u).max(y3_u);
 
         let rect = self.normalize_user_bbox(min_x, min_y, max_x, max_y);
+        if text.chars().all(|c| c == ' ') {
+            if let Some(prev) = self.spans.last_mut() {
+                let y_tol = prev.rect.height().max(rect.height()).max(0.008) * 0.65;
+                if (prev.rect.y_center() - rect.y_center()).abs() <= y_tol
+                    && rect.x1 >= prev.rect.x0 - 0.005
+                    && !prev.text.ends_with(' ')
+                {
+                    prev.text.push(' ');
+                }
+            }
+            return;
+        }
         self.spans.push(RawTextSpan {
             text: text.to_string(),
             rect,
@@ -1137,7 +1149,7 @@ fn decode_and_measure(font: &PdfFontInfo, bytes: &[u8], gs: &GraphicsState) -> (
     if font.is_two_byte && bytes.len() >= 2 && bytes.len() % 2 == 0 {
         for chunk in bytes.chunks_exact(2) {
             let code = u16::from_be_bytes([chunk[0], chunk[1]]) as u32;
-            let mapped = font
+            let raw_mapped = font
                 .to_unicode
                 .get(&code)
                 .cloned()
@@ -1150,6 +1162,7 @@ fn decode_and_measure(font: &PdfFontInfo, bytes: &[u8], gs: &GraphicsState) -> (
                         "\u{FFFD}".to_string()
                     }
                 });
+            let mapped = normalize_pdf_glyph_str(&raw_mapped);
             let w_units = font.widths.get(&code).copied().unwrap_or(font.default_width);
             let mut w_t = (w_units / 1000.0) * abs_size + gs.tc;
             if mapped == " " {
@@ -1161,13 +1174,14 @@ fn decode_and_measure(font: &PdfFontInfo, bytes: &[u8], gs: &GraphicsState) -> (
     } else {
         for &b in bytes {
             let code = b as u32;
-            let mapped = font.to_unicode.get(&code).cloned().unwrap_or_else(|| {
+            let raw_mapped = font.to_unicode.get(&code).cloned().unwrap_or_else(|| {
                 font.code_table
                     .get(&b)
                     .copied()
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "\u{FFFD}".to_string())
             });
+            let mapped = normalize_pdf_glyph_str(&raw_mapped);
             let w_units = font.widths.get(&code).copied().unwrap_or(font.default_width);
             let mut w_t = (w_units / 1000.0) * abs_size + gs.tc;
             if mapped == " " {
@@ -1179,6 +1193,15 @@ fn decode_and_measure(font: &PdfFontInfo, bytes: &[u8], gs: &GraphicsState) -> (
     }
 
     (out, adv_t)
+}
+
+fn normalize_pdf_glyph_str(s: &str) -> String {
+    if !s.contains('\t') && !s.contains('\u{00A0}') {
+        return s.to_string();
+    }
+    s.chars()
+        .map(|c| if c == '\t' || c == '\u{00A0}' { ' ' } else { c })
+        .collect()
 }
 
 fn parse_cid_widths(doc: &Document, w_arr: &[Object], out: &mut HashMap<u32, f32>) {
@@ -1667,6 +1690,71 @@ mod tests {
         assert_eq!(raw.spans[1].text, "First body line.");
         // First line y=720 should appear higher on page (smaller top-left norm y0) than y=692.
         assert!(raw.spans[0].rect.y0 < raw.spans[1].rect.y0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn lopdf_extract_preserves_tab_mapped_spaces_from_tounicode() -> Result<()> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let cmap = b"begincmap\n1 beginbfrange\n<0003><0003><0009>\n<0041><005A><0041>\nendbfrange\nendcmap";
+        let cmap_id = doc.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type0",
+            "Encoding" => "Identity-H",
+            "BaseFont" => "CustomSans",
+            "ToUnicode" => cmap_id,
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "G3" => font_id },
+        });
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["G3".into(), 12.into()]),
+                Operation::new("Tm", vec![1.into(), 0.into(), 0.into(), 1.into(), 72.into(), 700.into()]),
+                Operation::new("Tj", vec![Object::string_literal(&[0x00, 0x41][..])]),
+                Operation::new("Tm", vec![1.into(), 0.into(), 0.into(), 1.into(), 78.into(), 700.into()]),
+                Operation::new("Tj", vec![Object::string_literal(&[0x00, 0x03][..])]),
+                Operation::new("Tm", vec![1.into(), 0.into(), 0.into(), 1.into(), 81.into(), 700.into()]),
+                Operation::new("Tj", vec![Object::string_literal(&[0x00, 0x42][..])]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode()?));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let dir = std::env::temp_dir().join(format!("vellum_lopdf_tab_{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let pdf_path = dir.join("tab_space.pdf");
+        doc.save(&pdf_path)?;
+
+        let backend = LopdfBackend::open(&pdf_path)?;
+        let raw = backend.extract_page_geometry(0)?;
+        let joined: String = raw.spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(joined, "A B");
 
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())

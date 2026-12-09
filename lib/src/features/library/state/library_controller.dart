@@ -273,7 +273,9 @@ class LibraryController extends AsyncNotifier<LibraryState> {
                   outPath: coverFile.path,
                   jpegQuality: 75,
                 );
-              } catch (_) {}
+              } catch (e, st) {
+                debugPrint('Vellum cover render failed: $e\n$st');
+              }
             }
           }
           await refreshBooks();
