@@ -60,14 +60,20 @@ class _BookshelfLibraryScreenState
 
     return showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: palette.hudSurface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
             const SizedBox(height: 10),
             Container(
               width: 38,
@@ -96,6 +102,37 @@ class _BookshelfLibraryScreenState
               ),
             ),
             Divider(color: palette.mutedForeground.withValues(alpha: 0.16)),
+            ListTile(
+              key: const ValueKey('book_action_edit_metadata'),
+              leading: Icon(Icons.edit_outlined, color: palette.accent),
+              title: Text(
+                'Edit Title & Author',
+                style: TextStyle(color: palette.foreground),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _showEditMetadataDialog(context, book, palette);
+              },
+            ),
+            ListTile(
+              key: const ValueKey('book_action_compact_pdf'),
+              leading: Icon(Icons.compress_rounded, color: palette.accent),
+              title: Text(
+                'Compact Original PDF',
+                style: TextStyle(color: palette.foreground),
+              ),
+              subtitle: Text(
+                _sourcePdfSizeSubtitle(book),
+                style: TextStyle(
+                  color: palette.mutedForeground,
+                  fontSize: 11.5,
+                ),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _compactBookSourcePdf(context, book);
+              },
+            ),
             ListTile(
               key: const ValueKey('book_action_export_epub'),
               leading: Icon(Icons.book_outlined, color: palette.accent),
@@ -154,10 +191,131 @@ class _BookshelfLibraryScreenState
               },
             ),
             const SizedBox(height: 8),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  String _sourcePdfSizeSubtitle(BookCatalogItem book) {
+    final root = ref.read(libraryControllerProvider).valueOrNull?.booksRootDir;
+    if (root == null) return 'Shrink source.pdf for X-Ray Peek (~150 DPI)';
+    final file = File(p.join(root, book.bookId, 'source.pdf'));
+    if (!file.existsSync()) return 'Original PDF not present on disk';
+    final mb = file.lengthSync() / (1024 * 1024);
+    return 'Currently ${mb.toStringAsFixed(1)} MB · shrinks for X-Ray Peek';
+  }
+
+  Future<void> _showEditMetadataDialog(
+    BuildContext context,
+    BookCatalogItem book,
+    VellumThemePalette palette,
+  ) async {
+    final titleController = TextEditingController(text: book.title);
+    final authorController = TextEditingController(text: book.author ?? '');
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          backgroundColor: palette.hudSurface,
+          title: Text(
+            'Edit Title & Author',
+            style: TextStyle(color: palette.foreground),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const ValueKey('edit_book_title_field'),
+                controller: titleController,
+                textCapitalization: TextCapitalization.words,
+                style: TextStyle(color: palette.foreground),
+                decoration: InputDecoration(
+                  labelText: 'Title',
+                  labelStyle: TextStyle(color: palette.mutedForeground),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('edit_book_author_field'),
+                controller: authorController,
+                textCapitalization: TextCapitalization.words,
+                style: TextStyle(color: palette.foreground),
+                decoration: InputDecoration(
+                  labelText: 'Author (optional)',
+                  labelStyle: TextStyle(color: palette.mutedForeground),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('save_book_metadata_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.accent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                if (titleController.text.trim().isEmpty) return;
+                Navigator.of(dlgCtx).pop(true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+      if (saved == true && context.mounted) {
+        await ref.read(libraryControllerProvider.notifier).updateBookMetadata(
+              bookId: book.bookId,
+              title: titleController.text,
+              author: authorController.text,
+            );
+      }
+    } finally {
+      titleController.dispose();
+      authorController.dispose();
+    }
+  }
+
+  Future<void> _compactBookSourcePdf(
+    BuildContext context,
+    BookCatalogItem book,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Compacting "${book.title}" source PDF…'),
+        duration: const Duration(minutes: 2),
+      ),
+    );
+    try {
+      final res = await ref
+          .read(libraryControllerProvider.notifier)
+          .compactBookSourcePdf(book.bookId);
+      messenger.hideCurrentSnackBar();
+      final origMb = (res.originalBytes / (1024 * 1024)).toStringAsFixed(1);
+      final newMb = (res.compactedBytes / (1024 * 1024)).toStringAsFixed(1);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            res.replaced
+                ? 'Compacted source PDF: $origMb MB → $newMb MB'
+                : 'Kept original source PDF ($origMb MB is already smaller)',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text('PDF compaction failed: $e')),
+      );
+    }
   }
 
   @override

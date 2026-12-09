@@ -200,6 +200,51 @@ pub fn record_reflow_recompile(
     })
 }
 
+pub fn update_book_metadata(
+    db: &VellumDb,
+    book_id: &str,
+    title: &str,
+    author: Option<&str>,
+) -> Result<bool> {
+    let clean_title = title.trim();
+    anyhow::ensure!(!clean_title.is_empty(), "Book title cannot be empty");
+    let clean_author = author.map(str::trim).filter(|s| !s.is_empty());
+
+    let updated = db.with_writer(|conn| {
+        let tx = conn.transaction()?;
+        let hlc = db.next_hlc_in_tx(&tx)?;
+        let rows = tx.execute(
+            "UPDATE books
+             SET title = ?1,
+                 author = ?2,
+                 updated_at_hlc = ?3
+             WHERE book_id = ?4 AND deleted_at_hlc IS NULL",
+            params![clean_title, clean_author, hlc, book_id],
+        )?;
+        if rows > 0 {
+            let payload = serde_json::json!({
+                "title": clean_title,
+                "author": clean_author,
+            })
+            .to_string();
+            VellumDb::record_oplog(
+                &tx,
+                &hlc,
+                OplogEntityType::Book,
+                book_id,
+                OplogOpType::Upsert,
+                &payload,
+            )?;
+        }
+        tx.commit()?;
+        Ok(rows > 0)
+    })?;
+    if updated {
+        db.checkpoint_wal()?;
+    }
+    Ok(updated)
+}
+
 pub fn list_library_books(db: &VellumDb) -> Result<Vec<BookCatalogItem>> {
     db.with_reader(|conn| {
         let sql = format!(
@@ -595,6 +640,14 @@ mod tests {
         assert_eq!(books.len(), 1);
         assert_eq!(books[0].tags, vec!["Compilers", "Programming"]);
         assert_eq!(books[0].current_block_id, Some(5));
+
+        assert!(update_book_metadata(&db, "bk-1", "Types & Languages", Some("B. Pierce"))?);
+        let edited = get_book_summary(&db, "bk-1")?.expect("edited summary");
+        assert_eq!(edited.title, "Types & Languages");
+        assert_eq!(edited.author.as_deref(), Some("B. Pierce"));
+        assert!(update_book_metadata(&db, "bk-1", "Types & Languages", None)?);
+        let cleared_author = get_book_summary(&db, "bk-1")?.expect("cleared author");
+        assert!(cleared_author.author.is_none());
 
         let rev = record_reflow_recompile(&db, "bk-1", 6, 20_500, "{\"profile\":\"novel\"}")?;
         assert_eq!(rev, 2);

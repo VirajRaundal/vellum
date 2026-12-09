@@ -151,9 +151,17 @@ void main() {
     await tester.pump();
     await tester.longPress(cardTitle);
     await tester.pumpAndSettle();
+    expect(find.text('Edit Title & Author'), findsOneWidget);
+    expect(find.text('Compact Original PDF'), findsOneWidget);
     expect(find.text('Export Clean EPUB 3'), findsOneWidget);
     expect(find.text('Export Highlights (.md)'), findsOneWidget);
     expect(find.text('Remove from Library'), findsOneWidget);
+
+    await tester.tap(find.text('Edit Title & Author'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('edit_book_title_field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('edit_book_author_field')), findsOneWidget);
+    expect(find.byKey(const ValueKey('save_book_metadata_btn')), findsOneWidget);
   });
 
   testWidgets('PdfMarginCropCanvas drags edge handle and clamps crop rectangle', (

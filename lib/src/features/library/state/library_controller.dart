@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -250,12 +251,13 @@ class LibraryController extends AsyncNotifier<LibraryState> {
             ),
           );
         },
-        onError: (Object err) {
+        onError: (Object err) async {
           _updateJob(
             jobId,
             (job) => job.copyWith(stage: 'error', error: '$err'),
           );
           _subscriptions.remove(sub);
+          await _cleanupTempPickerCache(path);
         },
         onDone: () async {
           _removeJob(jobId);
@@ -278,6 +280,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
               }
             }
           }
+          await _cleanupTempPickerCache(path);
           await refreshBooks();
           if (lastOcrPages.isNotEmpty && resolvedBookId.isNotEmpty) {
             ref.read(pendingOcrHookProvider)?.call(
@@ -289,6 +292,51 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         },
       );
       _subscriptions.add(sub);
+    }
+  }
+
+  Future<void> updateBookMetadata({
+    required String bookId,
+    required String title,
+    String? author,
+  }) async {
+    final current = state.valueOrNull ?? await future;
+    final cleanTitle = title.trim();
+    if (cleanTitle.isEmpty) return;
+    final cleanAuthor = author?.trim();
+    await rust_lib.updateBookMetadata(
+      bookId: bookId,
+      booksRootDir: current.booksRootDir,
+      title: cleanTitle,
+      author: (cleanAuthor == null || cleanAuthor.isEmpty) ? null : cleanAuthor,
+    );
+    await refreshBooks();
+  }
+
+  Future<PdfCompactResult> compactBookSourcePdf(String bookId) async {
+    final current = state.valueOrNull ?? await future;
+    final sourcePdf = p.join(current.booksRootDir, bookId, 'source.pdf');
+    return PdfRenderService.compactPdfToFile(
+      pdfPath: sourcePdf,
+      outPath: sourcePdf,
+    );
+  }
+
+  Future<void> _cleanupTempPickerCache(String sourcePath) async {
+    try {
+      final normalized = sourcePath.replaceAll('\\', '/');
+      if (normalized.contains('/cache/file_picker/') ||
+          normalized.contains('/file_picker/')) {
+        final f = File(sourcePath);
+        if (f.existsSync()) {
+          await f.delete();
+        }
+      }
+      if (_subscriptions.isEmpty) {
+        await FilePicker.platform.clearTemporaryFiles();
+      }
+    } catch (_) {
+      // Ignore platforms without file_picker cache implementation (e.g. widget tests).
     }
   }
 

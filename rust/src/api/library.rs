@@ -83,6 +83,55 @@ pub fn delete_book_tombstone(book_id: String) -> Result<bool> {
 }
 
 #[frb]
+pub fn update_book_metadata(
+    book_id: String,
+    books_root_dir: String,
+    title: String,
+    author: Option<String>,
+) -> Result<bool> {
+    let clean_title = title.trim().to_string();
+    anyhow::ensure!(!clean_title.is_empty(), "Book title cannot be empty");
+    let clean_author = author
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
+
+    let updated = catalog::update_book_metadata(
+        get_library_db()?,
+        &book_id,
+        &clean_title,
+        clean_author.as_deref(),
+    )?;
+
+    if updated {
+        let manifest_path = Path::new(&books_root_dir).join(&book_id).join("manifest.json");
+        if manifest_path.exists() {
+            if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
+                if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(obj) = json.as_object_mut() {
+                        obj.insert("title".to_string(), serde_json::Value::String(clean_title));
+                        obj.insert(
+                            "author".to_string(),
+                            match clean_author {
+                                Some(a) => serde_json::Value::String(a),
+                                None => serde_json::Value::Null,
+                            },
+                        );
+                        if let Ok(encoded) = serde_json::to_vec(&json) {
+                            let tmp_path = manifest_path.with_extension("json.tmp");
+                            if std::fs::write(&tmp_path, encoded).is_ok() {
+                                let _ = std::fs::rename(&tmp_path, &manifest_path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(updated)
+}
+
+#[frb]
 pub fn search_library_fts(
     book_id: Option<String>,
     raw_query: String,

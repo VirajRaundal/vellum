@@ -49,6 +49,17 @@ Future<bool> deleteAnnotationTombstone({required String annotationId}) =>
 Future<bool> deleteBookTombstone({required String bookId}) =>
     RustLib.instance.api.crateApiLibraryDeleteBookTombstone(bookId: bookId);
 
+Future<bool> updateBookMetadata(
+        {required String bookId,
+        required String booksRootDir,
+        required String title,
+        String? author}) =>
+    RustLib.instance.api.crateApiLibraryUpdateBookMetadata(
+        bookId: bookId,
+        booksRootDir: booksRootDir,
+        title: title,
+        author: author);
+
 Future<List<FtsSearchHit>> searchLibraryFts(
         {String? bookId, required String rawQuery, required int limit}) =>
     RustLib.instance.api.crateApiLibrarySearchLibraryFts(

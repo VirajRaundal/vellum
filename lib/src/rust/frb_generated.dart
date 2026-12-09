@@ -77,7 +77,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -1064545958;
+  int get rustContentHash => 1974189533;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -162,6 +162,12 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<FtsSearchHit>> crateApiLibrarySearchLibraryFts(
       {String? bookId, required String rawQuery, required int limit});
+
+  Future<bool> crateApiLibraryUpdateBookMetadata(
+      {required String bookId,
+      required String booksRootDir,
+      required String title,
+      String? author});
 
   Future<String> crateApiLibraryUpsertAnnotation(
       {required UpsertAnnotationInput input});
@@ -775,6 +781,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<bool> crateApiLibraryUpdateBookMetadata(
+      {required String bookId,
+      required String booksRootDir,
+      required String title,
+      String? author}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookId, serializer);
+        sse_encode_String(booksRootDir, serializer);
+        sse_encode_String(title, serializer);
+        sse_encode_opt_String(author, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 21, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_bool,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryUpdateBookMetadataConstMeta,
+      argValues: [bookId, booksRootDir, title, author],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryUpdateBookMetadataConstMeta =>
+      const TaskConstMeta(
+        debugName: "update_book_metadata",
+        argNames: ["bookId", "booksRootDir", "title", "author"],
+      );
+
+  @override
   Future<String> crateApiLibraryUpsertAnnotation(
       {required UpsertAnnotationInput input}) {
     return handler.executeNormal(NormalTask(
@@ -782,7 +820,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_box_autoadd_upsert_annotation_input(input, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 21, port: port_);
+            funcId: 22, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -809,7 +847,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_list_prim_u_8_loose(compressedBytes, serializer);
         sse_encode_String(outPath, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 22, port: port_);
+            funcId: 23, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,

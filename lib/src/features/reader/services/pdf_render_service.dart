@@ -36,6 +36,21 @@ class PdfRawFrame {
   });
 }
 
+@immutable
+class PdfCompactResult {
+  final int originalBytes;
+  final int compactedBytes;
+  final bool replaced;
+  final int pageCount;
+
+  const PdfCompactResult({
+    required this.originalBytes,
+    required this.compactedBytes,
+    required this.replaced,
+    required this.pageCount,
+  });
+}
+
 class PdfRenderService {
   static const MethodChannel _channel =
       MethodChannel('com.vellum.reader/pdf_render');
@@ -130,5 +145,31 @@ class PdfRenderService {
       completer.complete,
     );
     return completer.future;
+  }
+
+  static Future<PdfCompactResult> compactPdfToFile({
+    required String pdfPath,
+    String? outPath,
+    int dpi = 150,
+    int jpegQuality = 72,
+  }) async {
+    final result = await _channel.invokeMapMethod<String, dynamic>(
+      'compactPdfToFile',
+      <String, dynamic>{
+        'pdfPath': pdfPath,
+        'outPath': outPath ?? pdfPath,
+        'dpi': dpi,
+        'jpegQuality': jpegQuality,
+      },
+    );
+    if (result == null) {
+      throw StateError('compactPdfToFile returned null for $pdfPath');
+    }
+    return PdfCompactResult(
+      originalBytes: (result['originalBytes'] as num? ?? 0).toInt(),
+      compactedBytes: (result['compactedBytes'] as num? ?? 0).toInt(),
+      replaced: result['replaced'] as bool? ?? false,
+      pageCount: (result['pageCount'] as num? ?? 0).toInt(),
+    );
   }
 }
