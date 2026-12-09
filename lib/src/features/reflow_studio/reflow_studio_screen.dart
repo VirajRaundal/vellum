@@ -125,43 +125,74 @@ class _ReflowStudioScreenState extends State<ReflowStudioScreen> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            padding: const EdgeInsets.fromLTRB(6, 4, 10, 4),
             child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                IconButton(
-                  onPressed: _previewPageIndex > 0 ? () => _stepPage(-1) : null,
-                  icon: const Icon(Icons.chevron_left_rounded),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 36),
+                      onPressed:
+                          _previewPageIndex > 0 ? () => _stepPage(-1) : null,
+                      icon: const Icon(Icons.chevron_left_rounded),
+                    ),
+                    Text(
+                      'Page ${_previewPageIndex + 1} ($parityLabel)',
+                      style: TextStyle(
+                        color: palette.foreground,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 36),
+                      onPressed:
+                          _previewPageIndex + 1 < widget.totalSourcePages
+                              ? () => _stepPage(1)
+                              : null,
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                  ],
                 ),
-                Text(
-                  'Page ${_previewPageIndex + 1} ($parityLabel)',
-                  style: TextStyle(
-                    color: palette.foreground,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12.5,
-                  ),
-                ),
-                IconButton(
-                  onPressed: _previewPageIndex + 1 < widget.totalSourcePages
-                      ? () => _stepPage(1)
-                      : null,
-                  icon: const Icon(Icons.chevron_right_rounded),
-                ),
-                const Spacer(),
-                ActionChip(
-                  key: const ValueKey('reflow_trim_8_chip'),
-                  label: const Text('Trim 8% Edges'),
-                  onPressed: () => setState(
-                    () => _draft =
-                        _draft.copyWith(cropRect: ReflowCropRect.trim8Percent),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                TextButton(
-                  onPressed: () => setState(
-                    () => _draft =
-                        _draft.copyWith(cropRect: ReflowCropRect.fullPage),
-                  ),
-                  child: const Text('Reset'),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ActionChip(
+                      key: const ValueKey('reflow_trim_8_chip'),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      label: const Text(
+                        'Trim 8% Edges',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () => setState(
+                        () => _draft = _draft.copyWith(
+                          cropRect: ReflowCropRect.trim8Percent,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(40, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => setState(
+                        () => _draft =
+                            _draft.copyWith(cropRect: ReflowCropRect.fullPage),
+                      ),
+                      child: const Text('Reset'),
+                    ),
+                  ],
                 ),
               ],
             ),
