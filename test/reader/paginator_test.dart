@@ -108,17 +108,17 @@ void main() {
       const viewportWidth = 320.0;
 
       // Craft a 5-line paragraph and tune viewportHeight so 4.2 lines fit.
-      var targetBlock = ParagraphBlock(
+      final targetBlock = ParagraphBlock(
         id: 1,
         text: _repeatWords('gamma', 45),
       );
       final inset = settings.horizontalMargin;
-      var tp = TextPainter(
+      final tp = TextPainter(
         text: buildBlockTextSpan(targetBlock, settings),
         textAlign: settings.textAlign,
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: viewportWidth - inset * 2);
-      var lines = tp.computeLineMetrics();
+      final lines = tp.computeLineMetrics();
       tp.dispose();
 
       // Ensure at least 4 lines exist so n - 1 split would otherwise strand 1 widow.

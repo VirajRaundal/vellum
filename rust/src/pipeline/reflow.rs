@@ -798,7 +798,7 @@ fn evaluate_break(
 
 fn ends_with_terminal_punctuation(trimmed: &str) -> bool {
     let cleaned = trimmed
-        .trim_end_matches(|c: char| matches!(c, '"' | '\'' | '”' | '’' | ')' | ']' | '»'));
+        .trim_end_matches(['"', '\'', '”', '’', ')', ']', '»']);
     cleaned
         .chars()
         .last()
@@ -939,13 +939,11 @@ mod tests {
     fn vline(
         page_index: u32,
         text: &str,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
+        rect: [f32; 4],
         font_pt: f32,
         style: SpanStyle,
     ) -> VisualLine {
+        let [x0, y0, x1, y1] = rect;
         VisualLine {
             page_index,
             column_index: 0,
@@ -978,9 +976,9 @@ mod tests {
                 width_pt: 432.0,
                 height_pt: 648.0,
                 lines: vec![
-                    vline(0, "Vellum Guide", 0.12, 0.04, 0.35, 0.06, 9.0, SpanStyle::Normal),
-                    vline(0, "Body line one on page zero.", 0.12, 0.20, 0.88, 0.22, 11.0, SpanStyle::Normal),
-                    vline(0, "1", 0.49, 0.94, 0.51, 0.96, 9.0, SpanStyle::Normal),
+                    vline(0, "Vellum Guide", [0.12, 0.04, 0.35, 0.06], 9.0, SpanStyle::Normal),
+                    vline(0, "Body line one on page zero.", [0.12, 0.20, 0.88, 0.22], 11.0, SpanStyle::Normal),
+                    vline(0, "1", [0.49, 0.94, 0.51, 0.96], 9.0, SpanStyle::Normal),
                 ],
             },
             PageLines {
@@ -988,9 +986,9 @@ mod tests {
                 width_pt: 432.0,
                 height_pt: 648.0,
                 lines: vec![
-                    vline(1, "Chapter One", 0.65, 0.04, 0.88, 0.06, 9.0, SpanStyle::Normal),
-                    vline(1, "Body line one on page one.", 0.12, 0.20, 0.88, 0.22, 11.0, SpanStyle::Normal),
-                    vline(1, "2", 0.49, 0.94, 0.51, 0.96, 9.0, SpanStyle::Normal),
+                    vline(1, "Chapter One", [0.65, 0.04, 0.88, 0.06], 9.0, SpanStyle::Normal),
+                    vline(1, "Body line one on page one.", [0.12, 0.20, 0.88, 0.22], 11.0, SpanStyle::Normal),
+                    vline(1, "2", [0.49, 0.94, 0.51, 0.96], 9.0, SpanStyle::Normal),
                 ],
             },
             PageLines {
@@ -998,9 +996,9 @@ mod tests {
                 width_pt: 432.0,
                 height_pt: 648.0,
                 lines: vec![
-                    vline(2, "Vellum Guide", 0.12, 0.04, 0.35, 0.06, 9.0, SpanStyle::Normal),
-                    vline(2, "Body line two on page two.", 0.12, 0.20, 0.88, 0.22, 11.0, SpanStyle::Normal),
-                    vline(2, "3", 0.49, 0.94, 0.51, 0.96, 9.0, SpanStyle::Normal),
+                    vline(2, "Vellum Guide", [0.12, 0.04, 0.35, 0.06], 9.0, SpanStyle::Normal),
+                    vline(2, "Body line two on page two.", [0.12, 0.20, 0.88, 0.22], 11.0, SpanStyle::Normal),
+                    vline(2, "3", [0.49, 0.94, 0.51, 0.96], 9.0, SpanStyle::Normal),
                 ],
             },
             PageLines {
@@ -1008,9 +1006,9 @@ mod tests {
                 width_pt: 432.0,
                 height_pt: 648.0,
                 lines: vec![
-                    vline(3, "Chapter One", 0.65, 0.04, 0.88, 0.06, 9.0, SpanStyle::Normal),
-                    vline(3, "Body line two on page three.", 0.12, 0.20, 0.88, 0.22, 11.0, SpanStyle::Normal),
-                    vline(3, "4", 0.49, 0.94, 0.51, 0.96, 9.0, SpanStyle::Normal),
+                    vline(3, "Chapter One", [0.65, 0.04, 0.88, 0.06], 9.0, SpanStyle::Normal),
+                    vline(3, "Body line two on page three.", [0.12, 0.20, 0.88, 0.22], 11.0, SpanStyle::Normal),
+                    vline(3, "4", [0.49, 0.94, 0.51, 0.96], 9.0, SpanStyle::Normal),
                 ],
             },
         ];
@@ -1045,11 +1043,11 @@ mod tests {
 
         let lines = vec![
             // Drop cap "T" + first line with ligature + soft/hard hyphens spanning across pages 0 -> 1
-            vline(0, "T", 0.12, 0.20, 0.16, 0.25, 24.0, SpanStyle::Normal),
-            vline(0, "he \u{FB01}rst algo-", 0.17, 0.20, 0.88, 0.22, 11.0, SpanStyle::Normal),
-            vline(0, "rithm is self-", 0.17, 0.222, 0.88, 0.242, 11.0, SpanStyle::Normal),
-            vline(1, "aware and \u{FB02}uid.", 0.12, 0.20, 0.60, 0.22, 11.0, SpanStyle::Normal),
-            vline(1, "* * *", 0.45, 0.26, 0.55, 0.28, 11.0, SpanStyle::Normal),
+            vline(0, "T", [0.12, 0.20, 0.16, 0.25], 24.0, SpanStyle::Normal),
+            vline(0, "he \u{FB01}rst algo-", [0.17, 0.20, 0.88, 0.22], 11.0, SpanStyle::Normal),
+            vline(0, "rithm is self-", [0.17, 0.222, 0.88, 0.242], 11.0, SpanStyle::Normal),
+            vline(1, "aware and \u{FB02}uid.", [0.12, 0.20, 0.60, 0.22], 11.0, SpanStyle::Normal),
+            vline(1, "* * *", [0.45, 0.26, 0.55, 0.28], 11.0, SpanStyle::Normal),
             // Emoji + italic span to verify UTF-16 offsets
             VisualLine {
                 page_index: 1,

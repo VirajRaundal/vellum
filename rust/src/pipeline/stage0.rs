@@ -428,46 +428,7 @@ fn group_zone_into_visual_lines(
     }
 
     // Attach elevated superscripts/subscripts within 0.45 * line_height
-    let mut absorbed = vec![false; clusters.len()];
-    for i in 0..clusters.len() {
-        if absorbed[i] || clusters[i].total_chars() > 5 {
-            continue;
-        }
-        let tiny_rect = clusters[i].rect;
-        let tiny_pt = clusters[i].dominant_font_pt;
-        let mut best_host: Option<(usize, f32)> = None;
-
-        for j in 0..clusters.len() {
-            if i == j || absorbed[j] || clusters[j].total_chars() <= 5 {
-                continue;
-            }
-            let host = &clusters[j];
-            if tiny_pt > host.dominant_font_pt * 0.80 {
-                continue;
-            }
-            let h = host.rect.height().max(0.004);
-            let yc = tiny_rect.y_center();
-            let within_v = yc >= host.rect.y0 - 0.45 * h && yc <= host.rect.y1 + 0.45 * h;
-            let horiz_prox =
-                tiny_rect.x1 >= host.rect.x0 - 0.02 && tiny_rect.x0 <= host.rect.x1 + 0.03;
-
-            if within_v && horiz_prox {
-                let dist = (yc - host.rect.y_center()).abs();
-                if best_host.is_none_or(|(_, d)| dist < d) {
-                    best_host = Some((j, dist));
-                }
-            }
-        }
-
-        if let Some((host_idx, _)) = best_host {
-            let moved = std::mem::take(&mut clusters[i].spans);
-            for sp in moved {
-                clusters[host_idx].spans.push(sp);
-                clusters[host_idx].rect = clusters[host_idx].rect.union(tiny_rect);
-            }
-            absorbed[i] = true;
-        }
-    }
+    let absorbed = attach_superscript_clusters(&mut clusters);
 
     let mut final_lines = Vec::with_capacity(clusters.len());
     for (idx, mut cluster) in clusters.into_iter().enumerate() {
@@ -569,6 +530,42 @@ fn group_zone_into_visual_lines(
             .then(Ordering::Equal)
     });
     final_lines
+}
+
+fn attach_superscript_clusters(clusters: &mut [LineCluster]) -> Vec<bool> {
+    let mut absorbed = vec![false; clusters.len()];
+    for i in 0..clusters.len() {
+        if absorbed[i] || clusters[i].total_chars() > 5 {
+            continue;
+        }
+        let tiny_rect = clusters[i].rect;
+        let tiny_pt = clusters[i].dominant_font_pt;
+        let best_host = (0..clusters.len())
+            .filter(|&j| i != j && !absorbed[j] && clusters[j].total_chars() > 5)
+            .filter_map(|j| {
+                let host = &clusters[j];
+                if tiny_pt > host.dominant_font_pt * 0.80 {
+                    return None;
+                }
+                let h = host.rect.height().max(0.004);
+                let yc = tiny_rect.y_center();
+                let within_v = yc >= host.rect.y0 - 0.45 * h && yc <= host.rect.y1 + 0.45 * h;
+                let horiz_prox =
+                    tiny_rect.x1 >= host.rect.x0 - 0.02 && tiny_rect.x0 <= host.rect.x1 + 0.03;
+                (within_v && horiz_prox).then(|| (j, (yc - host.rect.y_center()).abs()))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+
+        if let Some((host_idx, _)) = best_host {
+            let moved = std::mem::take(&mut clusters[i].spans);
+            for sp in moved {
+                clusters[host_idx].spans.push(sp);
+                clusters[host_idx].rect = clusters[host_idx].rect.union(tiny_rect);
+            }
+            absorbed[i] = true;
+        }
+    }
+    absorbed
 }
 
 fn is_separated_by_horizontal_rule(line_rect: NormRect, rules: &[RawHorizontalRule]) -> bool {

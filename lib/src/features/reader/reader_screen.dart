@@ -710,14 +710,13 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                       ),
 
                   // 120fps Anchor-Locked live preview during Reflow slider drag
-                  if (state.isScrubbingTypography &&
-                      state.lockedPreviewAnchor != null)
+                  if (state.scrub case ActiveScrub(:final preview, :final lockedAnchor))
                     Positioned.fill(
                       child: IgnorePointer(
                         child: AnchorPreviewViewport(
                           chapter: state.currentChapter.chapter,
-                          lockedAnchor: state.lockedPreviewAnchor!,
-                          settings: state.livePreviewTypography,
+                          lockedAnchor: lockedAnchor,
+                          settings: preview,
                           width: size.width,
                           height: size.height,
                           topPadding: state.contentInsets.top,
@@ -912,6 +911,61 @@ class _VellumRenderedPage extends StatelessWidget {
   }
 }
 
+class _HudGlassBar extends StatelessWidget {
+  final bool visible;
+  final bool isTop;
+  final EdgeInsets padding;
+  final double height;
+  final VellumThemePalette palette;
+  final Widget child;
+
+  const _HudGlassBar({
+    required this.visible,
+    required this.isTop,
+    required this.padding,
+    required this.height,
+    required this.palette,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: isTop ? 0 : null,
+      bottom: isTop ? null : 0,
+      left: 0,
+      right: 0,
+      child: AnimatedSlide(
+        offset: visible ? Offset.zero : Offset(0, isTop ? -1.2 : 1.2),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: AnimatedOpacity(
+          opacity: visible ? 1.0 : 0.0,
+          duration: const Duration(milliseconds: 180),
+          child: IgnorePointer(
+            ignoring: !visible,
+            child: Padding(
+              padding: padding,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  child: Container(
+                    height: height,
+                    padding: EdgeInsets.symmetric(horizontal: isTop ? 6 : 16),
+                    color: palette.hudSurface,
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FloatingGlassHud extends StatelessWidget {
   final bool visible;
   final ReaderState state;
@@ -939,190 +993,123 @@ class _FloatingGlassHud extends StatelessWidget {
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        // Top Floating Glass Bar
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: AnimatedSlide(
-            offset: visible ? Offset.zero : const Offset(0, -1.2),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: AnimatedOpacity(
-              opacity: visible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 180),
-              child: IgnorePointer(
-                ignoring: !visible,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    math.max(12.0, MediaQuery.viewPaddingOf(context).top + 6.0),
-                    12,
-                    0,
-                  ),
-                  child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                        child: Container(
-                          height: 54,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          color: palette.hudSurface,
-                          child: Row(
-                            children: [
-                              IconButton(
-                                icon: Icon(
-                                  Icons.arrow_back_ios_new_rounded,
-                                  color: palette.foreground,
-                                  size: 20,
-                                ),
-                                onPressed: onBack,
-                              ),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      state.currentChapter.chapter.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: palette.foreground,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    Text(
-                                      state.manifest.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: palette.mutedForeground,
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.toc_rounded,
-                                  color: palette.foreground,
-                                ),
-                                tooltip: 'Table of Contents',
-                                onPressed: onOpenToc,
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.search_rounded,
-                                  color: palette.foreground,
-                                ),
-                                tooltip: 'Search Book',
-                                onPressed: onOpenSearch,
-                              ),
-                              IconButton(
-                                key: const ValueKey('hud_reflow_btn'),
-                                icon: Icon(
-                                  Icons.tune_rounded,
-                                  color: palette.foreground,
-                                ),
-                                tooltip: 'Reflow Studio',
-                                onPressed: onOpenReflow,
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.layers_outlined,
-                                  color: palette.accent,
-                                ),
-                                tooltip: 'X-Ray Source Peek',
-                                onPressed: onOpenXRay,
-                              ),
-                            ],
-                          ),
-                        ),
+        _HudGlassBar(
+          visible: visible,
+          isTop: true,
+          height: 54,
+          palette: palette,
+          padding: EdgeInsets.fromLTRB(
+            12,
+            math.max(12.0, MediaQuery.viewPaddingOf(context).top + 6.0),
+            12,
+            0,
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                icon: Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  color: palette.foreground,
+                  size: 20,
+                ),
+                onPressed: onBack,
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      state.currentChapter.chapter.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.foreground,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
+                    Text(
+                      state.manifest.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.mutedForeground,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              IconButton(
+                icon: Icon(Icons.toc_rounded, color: palette.foreground),
+                tooltip: 'Table of Contents',
+                onPressed: onOpenToc,
+              ),
+              IconButton(
+                icon: Icon(Icons.search_rounded, color: palette.foreground),
+                tooltip: 'Search Book',
+                onPressed: onOpenSearch,
+              ),
+              IconButton(
+                key: const ValueKey('hud_reflow_btn'),
+                icon: Icon(Icons.tune_rounded, color: palette.foreground),
+                tooltip: 'Reflow Studio',
+                onPressed: onOpenReflow,
+              ),
+              IconButton(
+                icon: Icon(Icons.layers_outlined, color: palette.accent),
+                tooltip: 'X-Ray Source Peek',
+                onPressed: onOpenXRay,
+              ),
+            ],
           ),
         ),
-
-        // Bottom Floating Glass Bar
-        Positioned(
-          bottom: 0,
-          left: 0,
-          right: 0,
-          child: AnimatedSlide(
-            offset: visible ? Offset.zero : const Offset(0, 1.2),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            child: AnimatedOpacity(
-              opacity: visible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 180),
-              child: IgnorePointer(
-                ignoring: !visible,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    0,
-                    12,
-                    math.max(
-                      48.0,
-                      state.contentInsets.bottom - 2.0,
+        _HudGlassBar(
+          visible: visible,
+          isTop: false,
+          height: 58,
+          palette: palette,
+          padding: EdgeInsets.fromLTRB(
+            12,
+            0,
+            12,
+            math.max(48.0, state.contentInsets.bottom - 2.0),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Chapter ${state.currentChapterIndex + 1} of ${state.manifest.chapters.length}',
+                    style: TextStyle(
+                      color: palette.foreground,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                        child: Container(
-                          height: 58,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          color: palette.hudSurface,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Chapter ${state.currentChapterIndex + 1} of ${state.manifest.chapters.length}',
-                                    style: TextStyle(
-                                      color: palette.foreground,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${(state.bookProgressRatio * 100).round()}% read · ${state.minutesLeftInChapter} min left',
-                                    style: TextStyle(
-                                      color: palette.mutedForeground,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              FilledButton.tonalIcon(
-                                onPressed: onOpenTypography,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor:
-                                      palette.accent.withValues(alpha: 0.16),
-                                  foregroundColor: palette.accent,
-                                ),
-                                icon: const Icon(Icons.text_fields_rounded, size: 18),
-                                label: const Text('Aa'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                  Text(
+                    '${(state.bookProgressRatio * 100).round()}% read · ${state.minutesLeftInChapter} min left',
+                    style: TextStyle(
+                      color: palette.mutedForeground,
+                      fontSize: 11,
                     ),
                   ),
+                ],
               ),
-            ),
+              FilledButton.tonalIcon(
+                onPressed: onOpenTypography,
+                style: FilledButton.styleFrom(
+                  backgroundColor: palette.accent.withValues(alpha: 0.16),
+                  foregroundColor: palette.accent,
+                ),
+                icon: const Icon(Icons.text_fields_rounded, size: 18),
+                label: const Text('Aa'),
+              ),
+            ],
           ),
         ),
       ],

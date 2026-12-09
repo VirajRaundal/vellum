@@ -95,7 +95,6 @@ class _StubLibraryController extends LibraryController {
             totalPages: 20,
           ),
         ],
-        selectedTag: null,
         sortMode: LibrarySortMode.recent,
         booksRootDir: '/tmp/books',
       );

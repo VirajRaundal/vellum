@@ -43,56 +43,6 @@ class FtsSearchHit {
           snippet == other.snippet;
 }
 
-enum OplogEntityType {
-  book,
-  tag,
-  bookTag,
-  anchor,
-  annotation,
-  ;
-}
-
-class OplogEntry {
-  final String hlc;
-  final OplogEntityType entityType;
-  final String entityId;
-  final OplogOpType opType;
-  final String payloadJson;
-
-  const OplogEntry({
-    required this.hlc,
-    required this.entityType,
-    required this.entityId,
-    required this.opType,
-    required this.payloadJson,
-  });
-
-  @override
-  int get hashCode =>
-      hlc.hashCode ^
-      entityType.hashCode ^
-      entityId.hashCode ^
-      opType.hashCode ^
-      payloadJson.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is OplogEntry &&
-          runtimeType == other.runtimeType &&
-          hlc == other.hlc &&
-          entityType == other.entityType &&
-          entityId == other.entityId &&
-          opType == other.opType &&
-          payloadJson == other.payloadJson;
-}
-
-enum OplogOpType {
-  upsert,
-  delete,
-  ;
-}
-
 class UpsertAnnotationInput {
   final String annotationId;
   final String bookId;

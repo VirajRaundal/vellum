@@ -2,7 +2,7 @@ use crate::backend::lopdf_extract::LopdfBackend;
 use crate::backend::PdfBackend;
 use crate::hybrid::{extract_hybrid_regions_for_page, ExtractedHybridFigure};
 use crate::model::{
-    ChapterDoc, NormRect, RawPage, ReflowConfig, SemanticBlock, SourceAnchor, WordDictionary,
+    CachedBookGeometry, ChapterDoc, ReflowConfig, SemanticBlock, SourceAnchor, WordDictionary,
 };
 use crate::pipeline::chapters::{
     compile_chapters_and_manifest, AnnotatedBlock, BlockLayoutMeta, BookMetadataInput,
@@ -18,7 +18,6 @@ use crate::storage::catalog::{
     update_reading_anchor_location_only,
 };
 use crate::storage::db::VellumDb;
-use crate::storage::geometry::CachedBookGeometry;
 use anyhow::{Context, Result};
 use std::fs::{self, File};
 use std::io::Write;
@@ -415,7 +414,7 @@ fn find_closest_block(compiled: &CompiledBook, target: &SourceAnchor) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{PageOrigin, RawTextSpan};
+    use crate::model::{NormRect, PageOrigin, RawPage, RawTextSpan};
     use crate::storage::catalog::{get_reading_anchor, upsert_imported_book, ImportBookInput};
 
     fn raw_span(text: &str, x0: f32, y0: f32, x1: f32, y1: f32) -> RawTextSpan {

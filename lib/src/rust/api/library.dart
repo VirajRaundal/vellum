@@ -93,6 +93,3 @@ Future<List<String>> setBookShelves(
         {required String bookId, required List<String> shelfNames}) =>
     RustLib.instance.api
         .crateApiLibrarySetBookShelves(bookId: bookId, shelfNames: shelfNames);
-
-Future<int> mergeCrdtOplog({required List<OplogEntry> entries}) =>
-    RustLib.instance.api.crateApiLibraryMergeCrdtOplog(entries: entries);

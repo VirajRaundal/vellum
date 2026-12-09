@@ -212,7 +212,7 @@ fn collect_name_tree(
     };
     if let Ok(names_obj) = dict.get(b"Names") {
         if let Some(arr) = resolve_array(doc, names_obj) {
-            for pair in arr.chunks_exact(2) {
+            for pair in arr.as_chunks::<2>().0 {
                 if let Ok(bytes) = resolve_bytes(doc, &pair[0]) {
                     out.insert(bytes, pair[1].clone());
                 }
@@ -542,155 +542,183 @@ impl<'a> PageContentExtractor<'a> {
         let mut path_acc = PathAccumulator::default();
 
         for op in &content.operations {
-            let ops = &op.operands;
-            match op.operator.as_str() {
-                "q" => {
-                    stack.push(gs.clone());
+            self.execute_operation(
+                op,
+                &mut gs,
+                &mut stack,
+                &mut in_text,
+                &mut path_acc,
+                resources,
+                depth,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_operation(
+        &mut self,
+        op: &lopdf::content::Operation,
+        gs: &mut GraphicsState,
+        stack: &mut Vec<GraphicsState>,
+        in_text: &mut bool,
+        path_acc: &mut PathAccumulator,
+        resources: &PageResources,
+        depth: u8,
+    ) {
+        let ops = &op.operands;
+        match op.operator.as_str() {
+            "q" => stack.push(gs.clone()),
+            "Q" => {
+                if let Some(prev) = stack.pop() {
+                    *gs = prev;
                 }
-                "Q" => {
-                    if let Some(prev) = stack.pop() {
-                        gs = prev;
-                    }
-                }
-                "cm" if ops.len() >= 6 => {
-                    if let Some(m) = read_matrix(ops) {
-                        gs.ctm = mul_matrix(m, gs.ctm);
-                    }
-                }
-                "BT" => {
-                    in_text = true;
-                    gs.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-                    gs.tlm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-                }
-                "ET" => {
-                    in_text = false;
-                }
-                "Tf" if ops.len() >= 2 => {
-                    if let Ok(name) = ops[0].as_name() {
-                        gs.font_key = Some(name.to_vec());
-                    }
-                    if let Some(sz) = object_as_f32(&ops[1]) {
-                        gs.font_size = sz;
-                    }
-                }
-                "Tm" if ops.len() >= 6 => {
-                    if let Some(m) = read_matrix(ops) {
-                        gs.tm = m;
-                        gs.tlm = m;
-                    }
-                }
-                "Td" if ops.len() >= 2 => {
-                    let tx = object_as_f32(&ops[0]).unwrap_or(0.0);
-                    let ty = object_as_f32(&ops[1]).unwrap_or(0.0);
-                    gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, tx, ty], gs.tlm);
-                    gs.tm = gs.tlm;
-                }
-                "TD" if ops.len() >= 2 => {
-                    let tx = object_as_f32(&ops[0]).unwrap_or(0.0);
-                    let ty = object_as_f32(&ops[1]).unwrap_or(0.0);
-                    gs.tl = -ty;
-                    gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, tx, ty], gs.tlm);
-                    gs.tm = gs.tlm;
-                }
-                "T*" => {
-                    gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl], gs.tlm);
-                    gs.tm = gs.tlm;
-                }
-                "TL" if !ops.is_empty() => {
-                    gs.tl = object_as_f32(&ops[0]).unwrap_or(gs.tl);
-                }
-                "Tc" if !ops.is_empty() => {
-                    gs.tc = object_as_f32(&ops[0]).unwrap_or(gs.tc);
-                }
-                "Tw" if !ops.is_empty() => {
-                    gs.tw = object_as_f32(&ops[0]).unwrap_or(gs.tw);
-                }
-                "Tz" if !ops.is_empty() => {
-                    gs.th = object_as_f32(&ops[0]).unwrap_or(100.0) / 100.0;
-                }
-                "Tr" if !ops.is_empty() => {
-                    gs.tr = object_as_f32(&ops[0]).unwrap_or(0.0) as i32;
-                }
-                "Ts" if !ops.is_empty() => {
-                    gs.ts = object_as_f32(&ops[0]).unwrap_or(0.0);
-                }
-                "Tj" if in_text && !ops.is_empty() => {
-                    if let Ok(bytes) = ops[0].as_str() {
-                        self.emit_text_bytes(&mut gs, resources, bytes);
-                    }
-                }
-                "'" if in_text && !ops.is_empty() => {
-                    gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl], gs.tlm);
-                    gs.tm = gs.tlm;
-                    if let Ok(bytes) = ops[0].as_str() {
-                        self.emit_text_bytes(&mut gs, resources, bytes);
-                    }
-                }
-                "\"" if in_text && ops.len() >= 3 => {
-                    gs.tw = object_as_f32(&ops[0]).unwrap_or(gs.tw);
-                    gs.tc = object_as_f32(&ops[1]).unwrap_or(gs.tc);
-                    gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl], gs.tlm);
-                    gs.tm = gs.tlm;
-                    if let Ok(bytes) = ops[2].as_str() {
-                        self.emit_text_bytes(&mut gs, resources, bytes);
-                    }
-                }
-                "TJ" if in_text && !ops.is_empty() => {
-                    if let Ok(arr) = ops[0].as_array() {
-                        self.emit_tj_array(&mut gs, resources, arr);
-                    }
-                }
-                "m" | "l" if ops.len() >= 2 => {
-                    if let (Some(x), Some(y)) = (object_as_f32(&ops[0]), object_as_f32(&ops[1])) {
-                        let (ux, uy) = apply_point(gs.ctm, x, y);
-                        path_acc.add_point(ux, uy);
-                        if op.operator == "l" {
-                            path_acc.segment_count += 1;
-                        }
-                    }
-                }
-                "c" if ops.len() >= 6 => {
-                    for pair in [(0, 1), (2, 3), (4, 5)] {
-                        if let (Some(x), Some(y)) =
-                            (object_as_f32(&ops[pair.0]), object_as_f32(&ops[pair.1]))
-                        {
-                            let (ux, uy) = apply_point(gs.ctm, x, y);
-                            path_acc.add_point(ux, uy);
-                        }
-                    }
-                    path_acc.segment_count += 1;
-                }
-                "re" if ops.len() >= 4 => {
-                    if let (Some(x), Some(y), Some(w), Some(h)) = (
-                        object_as_f32(&ops[0]),
-                        object_as_f32(&ops[1]),
-                        object_as_f32(&ops[2]),
-                        object_as_f32(&ops[3]),
-                    ) {
-                        for (px, py) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
-                            let (ux, uy) = apply_point(gs.ctm, px, py);
-                            path_acc.add_point(ux, uy);
-                        }
-                        path_acc.segment_count += 4;
-                    }
-                }
-                "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
-                    let is_stroked = matches!(op.operator.as_str(), "S" | "s" | "B" | "B*" | "b" | "b*");
-                    let is_filled = !matches!(op.operator.as_str(), "S" | "s");
-                    self.flush_path(&mut path_acc, is_stroked, is_filled);
-                }
-                "n" | "W" | "W*" => {
-                    path_acc.clear();
-                }
-                "Do" if !ops.is_empty() => {
-                    if let Ok(name) = ops[0].as_name() {
-                        if let Some(&xo_id) = resources.xobjects.get(name) {
-                            self.handle_xobject(xo_id, resources, &gs.ctm, depth);
-                        }
-                    }
-                }
-                _ => {}
             }
+            "cm" if ops.len() >= 6 => {
+                if let Some(m) = read_matrix(ops) {
+                    gs.ctm = mul_matrix(m, gs.ctm);
+                }
+            }
+            "BT" => {
+                *in_text = true;
+                gs.tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                gs.tlm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            }
+            "ET" => *in_text = false,
+            "m" | "l" | "c" | "re" => Self::accumulate_path_op(&op.operator, ops, gs.ctm, path_acc),
+            "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                let is_stroked = matches!(op.operator.as_str(), "S" | "s" | "B" | "B*" | "b" | "b*");
+                let is_filled = !matches!(op.operator.as_str(), "S" | "s");
+                self.flush_path(path_acc, is_stroked, is_filled);
+            }
+            "n" | "W" | "W*" => path_acc.clear(),
+            "Do" if !ops.is_empty() => {
+                if let Ok(name) = ops[0].as_name() {
+                    if let Some(&xo_id) = resources.xobjects.get(name) {
+                        self.handle_xobject(xo_id, resources, &gs.ctm, depth);
+                    }
+                }
+            }
+            op_name => self.execute_text_op(op_name, ops, gs, *in_text, resources),
+        }
+    }
+
+    fn execute_text_op(
+        &mut self,
+        op_name: &str,
+        ops: &[Object],
+        gs: &mut GraphicsState,
+        in_text: bool,
+        resources: &PageResources,
+    ) {
+        match op_name {
+            "Tf" if ops.len() >= 2 => {
+                if let Ok(name) = ops[0].as_name() {
+                    gs.font_key = Some(name.to_vec());
+                }
+                if let Some(sz) = object_as_f32(&ops[1]) {
+                    gs.font_size = sz;
+                }
+            }
+            "Tm" if ops.len() >= 6 => {
+                if let Some(m) = read_matrix(ops) {
+                    gs.tm = m;
+                    gs.tlm = m;
+                }
+            }
+            "Td" if ops.len() >= 2 => Self::apply_text_offset(gs, ops, false),
+            "TD" if ops.len() >= 2 => Self::apply_text_offset(gs, ops, true),
+            "T*" => {
+                gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl], gs.tlm);
+                gs.tm = gs.tlm;
+            }
+            "TL" if !ops.is_empty() => gs.tl = object_as_f32(&ops[0]).unwrap_or(gs.tl),
+            "Tc" if !ops.is_empty() => gs.tc = object_as_f32(&ops[0]).unwrap_or(gs.tc),
+            "Tw" if !ops.is_empty() => gs.tw = object_as_f32(&ops[0]).unwrap_or(gs.tw),
+            "Tz" if !ops.is_empty() => gs.th = object_as_f32(&ops[0]).unwrap_or(100.0) / 100.0,
+            "Tr" if !ops.is_empty() => gs.tr = object_as_f32(&ops[0]).unwrap_or(0.0) as i32,
+            "Ts" if !ops.is_empty() => gs.ts = object_as_f32(&ops[0]).unwrap_or(0.0),
+            "Tj" if in_text && !ops.is_empty() => {
+                if let Ok(bytes) = ops[0].as_str() {
+                    self.emit_text_bytes(gs, resources, bytes);
+                }
+            }
+            "'" if in_text && !ops.is_empty() => {
+                gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl], gs.tlm);
+                gs.tm = gs.tlm;
+                if let Ok(bytes) = ops[0].as_str() {
+                    self.emit_text_bytes(gs, resources, bytes);
+                }
+            }
+            "\"" if in_text && ops.len() >= 3 => {
+                gs.tw = object_as_f32(&ops[0]).unwrap_or(gs.tw);
+                gs.tc = object_as_f32(&ops[1]).unwrap_or(gs.tc);
+                gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, 0.0, -gs.tl], gs.tlm);
+                gs.tm = gs.tlm;
+                if let Ok(bytes) = ops[2].as_str() {
+                    self.emit_text_bytes(gs, resources, bytes);
+                }
+            }
+            "TJ" if in_text && !ops.is_empty() => {
+                if let Ok(arr) = ops[0].as_array() {
+                    self.emit_tj_array(gs, resources, arr);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_text_offset(gs: &mut GraphicsState, ops: &[Object], update_leading: bool) {
+        let tx = object_as_f32(&ops[0]).unwrap_or(0.0);
+        let ty = object_as_f32(&ops[1]).unwrap_or(0.0);
+        if update_leading {
+            gs.tl = -ty;
+        }
+        gs.tlm = mul_matrix([1.0, 0.0, 0.0, 1.0, tx, ty], gs.tlm);
+        gs.tm = gs.tlm;
+    }
+
+    fn accumulate_path_op(
+        op_name: &str,
+        ops: &[Object],
+        ctm: [f32; 6],
+        path_acc: &mut PathAccumulator,
+    ) {
+        match op_name {
+            "m" | "l" if ops.len() >= 2 => {
+                if let (Some(x), Some(y)) = (object_as_f32(&ops[0]), object_as_f32(&ops[1])) {
+                    let (ux, uy) = apply_point(ctm, x, y);
+                    path_acc.add_point(ux, uy);
+                    if op_name == "l" {
+                        path_acc.segment_count += 1;
+                    }
+                }
+            }
+            "c" if ops.len() >= 6 => {
+                for pair in [(0, 1), (2, 3), (4, 5)] {
+                    if let (Some(x), Some(y)) =
+                        (object_as_f32(&ops[pair.0]), object_as_f32(&ops[pair.1]))
+                    {
+                        let (ux, uy) = apply_point(ctm, x, y);
+                        path_acc.add_point(ux, uy);
+                    }
+                }
+                path_acc.segment_count += 1;
+            }
+            "re" if ops.len() >= 4 => {
+                if let (Some(x), Some(y), Some(w), Some(h)) = (
+                    object_as_f32(&ops[0]),
+                    object_as_f32(&ops[1]),
+                    object_as_f32(&ops[2]),
+                    object_as_f32(&ops[3]),
+                ) {
+                    for (px, py) in [(x, y), (x + w, y), (x, y + h), (x + w, y + h)] {
+                        let (ux, uy) = apply_point(ctm, px, py);
+                        path_acc.add_point(ux, uy);
+                    }
+                    path_acc.segment_count += 4;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -765,7 +793,7 @@ impl<'a> PageContentExtractor<'a> {
                     .get(b"Matrix")
                     .ok()
                     .and_then(|o| resolve_array(self.doc, o))
-                    .and_then(|arr| read_matrix(arr))
+                    .and_then(read_matrix)
                     .unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
                 let child_ctm = mul_matrix(form_matrix, *ctm);
                 let bytes = stream
@@ -1024,109 +1052,42 @@ fn parse_font_info(doc: &Document, dict: &Dictionary) -> PdfFontInfo {
         .map(|n| String::from_utf8_lossy(n).into_owned())
         .unwrap_or_default();
     let lower = base_font.to_ascii_lowercase();
-
     let subtype = dict
         .get(b"Subtype")
         .ok()
         .and_then(|o| o.as_name().ok())
         .unwrap_or(b"");
 
-    let mut is_bold = lower.contains("bold")
-        || lower.contains("black")
-        || lower.contains("heavy")
-        || lower.contains("semibold")
-        || lower.contains("demi");
-    let mut is_italic =
-        lower.contains("italic") || lower.contains("oblique") || lower.contains("slant");
-    let mut is_monospace =
-        lower.contains("mono") || lower.contains("courier") || lower.contains("consolas") || lower.contains("menlo");
+    let mut is_bold = ["bold", "black", "heavy", "semibold", "demi"]
+        .iter()
+        .any(|k| lower.contains(k));
+    let mut is_italic = ["italic", "oblique", "slant"]
+        .iter()
+        .any(|k| lower.contains(k));
+    let mut is_monospace = ["mono", "courier", "consolas", "menlo"]
+        .iter()
+        .any(|k| lower.contains(k));
     let mut missing_width = 520.0f32;
 
-    if let Ok(fd_obj) = dict.get(b"FontDescriptor") {
-        if let Some(fd) = resolve_dict(doc, fd_obj) {
-            let flags = fd.get(b"Flags").ok().and_then(object_as_f32).unwrap_or(0.0) as u32;
-            if flags & 1 != 0 {
-                is_monospace = true;
-            }
-            if flags & 64 != 0 {
-                is_italic = true;
-            }
-            if flags & (1 << 18) != 0 {
-                is_bold = true;
-            }
-            if let Some(weight) = fd.get(b"FontWeight").ok().and_then(object_as_f32) {
-                if weight >= 600.0 {
-                    is_bold = true;
-                }
-            }
-            if let Some(mw) = fd.get(b"MissingWidth").ok().and_then(object_as_f32) {
-                if mw > 0.0 {
-                    missing_width = mw;
-                }
-            }
-        }
-    }
+    apply_font_descriptor(
+        doc,
+        dict,
+        &mut is_bold,
+        &mut is_italic,
+        &mut is_monospace,
+        &mut missing_width,
+    );
 
-    let mut to_unicode = HashMap::new();
-    let mut cmap_two_byte = false;
-    if let Ok(tu_obj) = dict.get(b"ToUnicode") {
-        if let Some(bytes) = resolve_stream_bytes(doc, tu_obj) {
-            let (map, two_byte) = parse_tounicode_cmap(&bytes);
-            to_unicode = map;
-            cmap_two_byte = two_byte;
-        }
-    }
+    let (to_unicode, cmap_two_byte) = dict
+        .get(b"ToUnicode")
+        .ok()
+        .and_then(|o| resolve_stream_bytes(doc, o))
+        .map(|bytes| parse_tounicode_cmap(&bytes))
+        .unwrap_or_default();
 
-    let encoding_obj = dict.get(b"Encoding").ok();
-    let encoding_name = encoding_obj.and_then(|o| o.as_name().ok());
-    let is_identity = matches!(encoding_name, Some(b"Identity-H") | Some(b"Identity-V"));
+    let (code_table, is_identity) = resolve_font_encoding(doc, dict);
     let is_two_byte = subtype == b"Type0" || is_identity || cmap_two_byte;
-
-    let mut code_table = match encoding_name {
-        Some(b"MacRomanEncoding") => mac_roman_map(),
-        _ => win_ansi_map(),
-    };
-    if let Some(enc_dict) = encoding_obj.and_then(|o| resolve_dict(doc, o)) {
-        if let Some(base) = enc_dict.get(b"BaseEncoding").ok().and_then(|o| o.as_name().ok()) {
-            if base == b"MacRomanEncoding" {
-                code_table = mac_roman_map();
-            }
-        }
-        if let Ok(diffs_obj) = enc_dict.get(b"Differences") {
-            if let Some(diffs) = resolve_array(doc, diffs_obj) {
-                apply_encoding_differences(&diffs, &mut code_table);
-            }
-        }
-    }
-
-    let mut widths = HashMap::new();
-    if let (Some(first_char), Some(w_arr)) = (
-        dict.get(b"FirstChar").ok().and_then(object_as_f32).map(|v| v as u32),
-        dict.get(b"Widths").ok().and_then(|o| resolve_array(doc, o)),
-    ) {
-        for (i, obj) in w_arr.iter().enumerate() {
-            if let Some(w) = object_as_f32(obj) {
-                widths.insert(first_char + i as u32, w);
-            }
-        }
-    }
-
-    if subtype == b"Type0" {
-        if let Some(desc_arr) = dict
-            .get(b"DescendantFonts")
-            .ok()
-            .and_then(|o| resolve_array(doc, o))
-        {
-            if let Some(cid_dict) = desc_arr.first().and_then(|o| resolve_dict(doc, o)) {
-                if let Some(dw) = cid_dict.get(b"DW").ok().and_then(object_as_f32) {
-                    missing_width = dw;
-                }
-                if let Some(w_arr) = cid_dict.get(b"W").ok().and_then(|o| resolve_array(doc, o)) {
-                    parse_cid_widths(doc, w_arr, &mut widths);
-                }
-            }
-        }
-    }
+    let widths = resolve_font_widths(doc, dict, subtype, &mut missing_width);
 
     PdfFontInfo {
         name: base_font,
@@ -1141,13 +1102,88 @@ fn parse_font_info(doc: &Document, dict: &Dictionary) -> PdfFontInfo {
     }
 }
 
+fn apply_font_descriptor(
+    doc: &Document,
+    dict: &Dictionary,
+    is_bold: &mut bool,
+    is_italic: &mut bool,
+    is_monospace: &mut bool,
+    missing_width: &mut f32,
+) {
+    let Some(fd) = dict.get(b"FontDescriptor").ok().and_then(|o| resolve_dict(doc, o)) else {
+        return;
+    };
+    let flags = fd.get(b"Flags").ok().and_then(object_as_f32).unwrap_or(0.0) as u32;
+    *is_monospace |= (flags & 1) != 0;
+    *is_italic |= (flags & 64) != 0;
+    *is_bold |= (flags & (1 << 18)) != 0
+        || fd.get(b"FontWeight").ok().and_then(object_as_f32).is_some_and(|w| w >= 600.0);
+    if let Some(mw) = fd.get(b"MissingWidth").ok().and_then(object_as_f32).filter(|&w| w > 0.0) {
+        *missing_width = mw;
+    }
+}
+
+fn resolve_font_encoding(doc: &Document, dict: &Dictionary) -> (HashMap<u8, char>, bool) {
+    let encoding_obj = dict.get(b"Encoding").ok();
+    let encoding_name = encoding_obj.and_then(|o| o.as_name().ok());
+    let is_identity = matches!(encoding_name, Some(b"Identity-H") | Some(b"Identity-V"));
+    let mut code_table = match encoding_name {
+        Some(b"MacRomanEncoding") => mac_roman_map(),
+        _ => win_ansi_map(),
+    };
+    if let Some(enc_dict) = encoding_obj.and_then(|o| resolve_dict(doc, o)) {
+        if enc_dict.get(b"BaseEncoding").ok().and_then(|o| o.as_name().ok()) == Some(b"MacRomanEncoding") {
+            code_table = mac_roman_map();
+        }
+        if let Some(diffs) = enc_dict.get(b"Differences").ok().and_then(|o| resolve_array(doc, o)) {
+            apply_encoding_differences(diffs, &mut code_table);
+        }
+    }
+    (code_table, is_identity)
+}
+
+fn resolve_font_widths(
+    doc: &Document,
+    dict: &Dictionary,
+    subtype: &[u8],
+    missing_width: &mut f32,
+) -> HashMap<u32, f32> {
+    let mut widths = HashMap::new();
+    if let (Some(first_char), Some(w_arr)) = (
+        dict.get(b"FirstChar").ok().and_then(object_as_f32).map(|v| v as u32),
+        dict.get(b"Widths").ok().and_then(|o| resolve_array(doc, o)),
+    ) {
+        for (i, obj) in w_arr.iter().enumerate() {
+            if let Some(w) = object_as_f32(obj) {
+                widths.insert(first_char + i as u32, w);
+            }
+        }
+    }
+    if subtype == b"Type0" {
+        if let Some(cid_dict) = dict
+            .get(b"DescendantFonts")
+            .ok()
+            .and_then(|o| resolve_array(doc, o))
+            .and_then(|arr| arr.first().and_then(|o| resolve_dict(doc, o)))
+        {
+            if let Some(dw) = cid_dict.get(b"DW").ok().and_then(object_as_f32) {
+                *missing_width = dw;
+            }
+            if let Some(w_arr) = cid_dict.get(b"W").ok().and_then(|o| resolve_array(doc, o)) {
+                parse_cid_widths(doc, w_arr, &mut widths);
+            }
+        }
+    }
+    widths
+}
+
 fn decode_and_measure(font: &PdfFontInfo, bytes: &[u8], gs: &GraphicsState) -> (String, f32) {
     let mut out = String::with_capacity(bytes.len());
     let mut adv_t = 0.0f32;
     let abs_size = gs.font_size.abs().max(0.01);
 
-    if font.is_two_byte && bytes.len() >= 2 && bytes.len() % 2 == 0 {
-        for chunk in bytes.chunks_exact(2) {
+    if font.is_two_byte && bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
+        for chunk in bytes.as_chunks::<2>().0 {
             let code = u16::from_be_bytes([chunk[0], chunk[1]]) as u32;
             let raw_mapped = font
                 .to_unicode
@@ -1250,7 +1286,7 @@ fn parse_tounicode_cmap(raw: &[u8]) -> (HashMap<u32, String>, bool) {
                     break;
                 }
                 let tokens = extract_hex_tokens(l);
-                for pair in tokens.chunks_exact(2) {
+                for pair in tokens.as_chunks::<2>().0 {
                     if pair[0].len() >= 4 {
                         two_byte = true;
                     }
@@ -1323,7 +1359,7 @@ fn extract_hex_tokens(line: &str) -> Vec<&str> {
 
 fn decode_utf16be_hex(hex: &str) -> Option<String> {
     let clean: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
-    if clean.len() < 2 || clean.len() % 2 != 0 {
+    if clean.len() < 2 || !clean.len().is_multiple_of(2) {
         return None;
     }
     if clean.len() == 2 {
@@ -1331,7 +1367,7 @@ fn decode_utf16be_hex(hex: &str) -> Option<String> {
         return Some((byte as char).to_string());
     }
     let mut units = Vec::with_capacity(clean.len() / 4);
-    for chunk in clean.as_bytes().chunks_exact(4) {
+    for chunk in clean.as_bytes().as_chunks::<4>().0 {
         let s = std::str::from_utf8(chunk).ok()?;
         units.push(u16::from_str_radix(s, 16).ok()?);
     }
@@ -1612,7 +1648,7 @@ fn decode_pdf_text_string(doc: &Document, obj: &Object) -> Option<String> {
     let bytes = resolve_bytes(doc, obj).ok()?;
     if bytes.starts_with(&[0xFE, 0xFF]) {
         let mut units = Vec::with_capacity((bytes.len() - 2) / 2);
-        for chunk in bytes[2..].chunks_exact(2) {
+        for chunk in bytes[2..].as_chunks::<2>().0 {
             units.push(u16::from_be_bytes([chunk[0], chunk[1]]));
         }
         String::from_utf16(&units).ok()

@@ -113,9 +113,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrWordBox> dco_decode_list_ocr_word_box(dynamic raw);
 
   @protected
-  List<OplogEntry> dco_decode_list_oplog_entry(dynamic raw);
-
-  @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
 
   @protected
@@ -135,15 +132,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrWordBox dco_decode_ocr_word_box(dynamic raw);
-
-  @protected
-  OplogEntityType dco_decode_oplog_entity_type(dynamic raw);
-
-  @protected
-  OplogEntry dco_decode_oplog_entry(dynamic raw);
-
-  @protected
-  OplogOpType dco_decode_oplog_op_type(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -279,9 +267,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OcrWordBox> sse_decode_list_ocr_word_box(SseDeserializer deserializer);
 
   @protected
-  List<OplogEntry> sse_decode_list_oplog_entry(SseDeserializer deserializer);
-
-  @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
 
   @protected
@@ -303,15 +288,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrWordBox sse_decode_ocr_word_box(SseDeserializer deserializer);
-
-  @protected
-  OplogEntityType sse_decode_oplog_entity_type(SseDeserializer deserializer);
-
-  @protected
-  OplogEntry sse_decode_oplog_entry(SseDeserializer deserializer);
-
-  @protected
-  OplogOpType sse_decode_oplog_op_type(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -458,10 +434,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       List<OcrWordBox> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_oplog_entry(
-      List<OplogEntry> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_list_prim_u_32_strict(
       Uint32List self, SseSerializer serializer);
 
@@ -485,16 +457,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ocr_word_box(OcrWordBox self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_oplog_entity_type(
-      OplogEntityType self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_oplog_entry(OplogEntry self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_oplog_op_type(OplogOpType self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);

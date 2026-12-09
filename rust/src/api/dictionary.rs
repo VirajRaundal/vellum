@@ -187,6 +187,16 @@ fn candidate_english_stems(word: &str) -> Vec<String> {
         out.push(s.into());
         out.push(format!("{s}e"));
     }
+    if let Some(s) = word.strip_suffix("ally") {
+        out.push(format!("{s}al"));
+        out.push(s.into());
+    }
+    if let Some(s) = word.strip_suffix("ly") {
+        out.push(s.into());
+    }
+    if let Some(s) = word.strip_suffix("ness") {
+        out.push(s.into());
+    }
     if let Some(s) = word.strip_suffix("es") {
         out.push(s.into());
     }

@@ -38,7 +38,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -564373217;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1717793229;
 
 // Section: executor
 
@@ -757,41 +757,6 @@ fn wire__crate__api__dictionary__lookup_offline_word_impl(
         },
     )
 }
-fn wire__crate__api__library__merge_crdt_oplog_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "merge_crdt_oplog",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_entries = <Vec<crate::storage::db::OplogEntry>>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || {
-                        let output_ok = crate::api::library::merge_crdt_oplog(api_entries)?;
-                        Ok(output_ok)
-                    })(),
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__library__read_chapter_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1486,18 +1451,6 @@ impl SseDecode for Vec<crate::pipeline::ocr_ingest::OcrWordBox> {
     }
 }
 
-impl SseDecode for Vec<crate::storage::db::OplogEntry> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::storage::db::OplogEntry>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
 impl SseDecode for Vec<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1583,51 +1536,6 @@ impl SseDecode for crate::pipeline::ocr_ingest::OcrWordBox {
             x1: var_x1,
             y1: var_y1,
             confidence: var_confidence,
-        };
-    }
-}
-
-impl SseDecode for crate::storage::db::OplogEntityType {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <i32>::sse_decode(deserializer);
-        return match inner {
-            0 => crate::storage::db::OplogEntityType::Book,
-            1 => crate::storage::db::OplogEntityType::Tag,
-            2 => crate::storage::db::OplogEntityType::BookTag,
-            3 => crate::storage::db::OplogEntityType::Anchor,
-            4 => crate::storage::db::OplogEntityType::Annotation,
-            _ => unreachable!("Invalid variant for OplogEntityType: {}", inner),
-        };
-    }
-}
-
-impl SseDecode for crate::storage::db::OplogEntry {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_hlc = <String>::sse_decode(deserializer);
-        let mut var_entityType = <crate::storage::db::OplogEntityType>::sse_decode(deserializer);
-        let mut var_entityId = <String>::sse_decode(deserializer);
-        let mut var_opType = <crate::storage::db::OplogOpType>::sse_decode(deserializer);
-        let mut var_payloadJson = <String>::sse_decode(deserializer);
-        return crate::storage::db::OplogEntry {
-            hlc: var_hlc,
-            entity_type: var_entityType,
-            entity_id: var_entityId,
-            op_type: var_opType,
-            payload_json: var_payloadJson,
-        };
-    }
-}
-
-impl SseDecode for crate::storage::db::OplogOpType {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <i32>::sse_decode(deserializer);
-        return match inner {
-            0 => crate::storage::db::OplogOpType::Upsert,
-            1 => crate::storage::db::OplogOpType::Delete,
-            _ => unreachable!("Invalid variant for OplogOpType: {}", inner),
         };
     }
 }
@@ -1897,22 +1805,21 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__library__merge_crdt_oplog_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__library__read_chapter_json_impl(port, ptr, rust_vec_len, data_len),
-        22 => {
+        20 => wire__crate__api__library__read_chapter_json_impl(port, ptr, rust_vec_len, data_len),
+        21 => {
             wire__crate__api__engine__recompile_book_reflow_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__library__rename_shelf_impl(port, ptr, rust_vec_len, data_len),
-        24 => {
+        22 => wire__crate__api__library__rename_shelf_impl(port, ptr, rust_vec_len, data_len),
+        23 => {
             wire__crate__api__library__save_reading_position_impl(port, ptr, rust_vec_len, data_len)
         }
-        25 => wire__crate__api__library__search_library_fts_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__library__set_book_shelves_impl(port, ptr, rust_vec_len, data_len),
-        27 => {
+        24 => wire__crate__api__library__search_library_fts_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__library__set_book_shelves_impl(port, ptr, rust_vec_len, data_len),
+        26 => {
             wire__crate__api__library__update_book_metadata_impl(port, ptr, rust_vec_len, data_len)
         }
-        28 => wire__crate__api__library__upsert_annotation_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__dictionary__write_zstd_asset_to_file_impl(
+        27 => wire__crate__api__library__upsert_annotation_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__dictionary__write_zstd_asset_to_file_impl(
             port,
             ptr,
             rust_vec_len,
@@ -2191,75 +2098,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::pipeline::ocr_ingest::OcrWordBox>
     for crate::pipeline::ocr_ingest::OcrWordBox
 {
     fn into_into_dart(self) -> crate::pipeline::ocr_ingest::OcrWordBox {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::storage::db::OplogEntityType {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Book => 0.into_dart(),
-            Self::Tag => 1.into_dart(),
-            Self::BookTag => 2.into_dart(),
-            Self::Anchor => 3.into_dart(),
-            Self::Annotation => 4.into_dart(),
-            _ => unreachable!(),
-        }
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::storage::db::OplogEntityType
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::storage::db::OplogEntityType>
-    for crate::storage::db::OplogEntityType
-{
-    fn into_into_dart(self) -> crate::storage::db::OplogEntityType {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::storage::db::OplogEntry {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.hlc.into_into_dart().into_dart(),
-            self.entity_type.into_into_dart().into_dart(),
-            self.entity_id.into_into_dart().into_dart(),
-            self.op_type.into_into_dart().into_dart(),
-            self.payload_json.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::storage::db::OplogEntry
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::storage::db::OplogEntry>
-    for crate::storage::db::OplogEntry
-{
-    fn into_into_dart(self) -> crate::storage::db::OplogEntry {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::storage::db::OplogOpType {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Upsert => 0.into_dart(),
-            Self::Delete => 1.into_dart(),
-            _ => unreachable!(),
-        }
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::storage::db::OplogOpType
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::storage::db::OplogOpType>
-    for crate::storage::db::OplogOpType
-{
-    fn into_into_dart(self) -> crate::storage::db::OplogOpType {
         self
     }
 }
@@ -2621,16 +2459,6 @@ impl SseEncode for Vec<crate::pipeline::ocr_ingest::OcrWordBox> {
     }
 }
 
-impl SseEncode for Vec<crate::storage::db::OplogEntry> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::storage::db::OplogEntry>::sse_encode(item, serializer);
-        }
-    }
-}
-
 impl SseEncode for Vec<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2690,52 +2518,6 @@ impl SseEncode for crate::pipeline::ocr_ingest::OcrWordBox {
         <f32>::sse_encode(self.x1, serializer);
         <f32>::sse_encode(self.y1, serializer);
         <f32>::sse_encode(self.confidence, serializer);
-    }
-}
-
-impl SseEncode for crate::storage::db::OplogEntityType {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(
-            match self {
-                crate::storage::db::OplogEntityType::Book => 0,
-                crate::storage::db::OplogEntityType::Tag => 1,
-                crate::storage::db::OplogEntityType::BookTag => 2,
-                crate::storage::db::OplogEntityType::Anchor => 3,
-                crate::storage::db::OplogEntityType::Annotation => 4,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
-    }
-}
-
-impl SseEncode for crate::storage::db::OplogEntry {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.hlc, serializer);
-        <crate::storage::db::OplogEntityType>::sse_encode(self.entity_type, serializer);
-        <String>::sse_encode(self.entity_id, serializer);
-        <crate::storage::db::OplogOpType>::sse_encode(self.op_type, serializer);
-        <String>::sse_encode(self.payload_json, serializer);
-    }
-}
-
-impl SseEncode for crate::storage::db::OplogOpType {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(
-            match self {
-                crate::storage::db::OplogOpType::Upsert => 0,
-                crate::storage::db::OplogOpType::Delete => 1,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
     }
 }
 

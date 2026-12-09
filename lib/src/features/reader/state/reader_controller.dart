@@ -82,6 +82,22 @@ class ChapterWindowEntry {
 }
 
 @immutable
+sealed class ScrubState {
+  const ScrubState();
+}
+
+final class IdleScrub extends ScrubState {
+  const IdleScrub();
+}
+
+final class ActiveScrub extends ScrubState {
+  final TypographySettings preview;
+  final ReadingAnchor lockedAnchor;
+
+  const ActiveScrub({required this.preview, required this.lockedAnchor});
+}
+
+@immutable
 class ReaderState {
   final BookManifest manifest;
   final String bookDir;
@@ -93,9 +109,7 @@ class ReaderState {
   final int currentVirtualIndex;
   final ReadingAnchor currentAnchor;
   final TypographySettings committedTypography;
-  final TypographySettings livePreviewTypography;
-  final bool isScrubbingTypography;
-  final ReadingAnchor? lockedPreviewAnchor;
+  final ScrubState scrub;
   final Size viewportSize;
   final EdgeInsets contentInsets;
 
@@ -110,12 +124,22 @@ class ReaderState {
     required this.currentVirtualIndex,
     required this.currentAnchor,
     required this.committedTypography,
-    required this.livePreviewTypography,
-    required this.isScrubbingTypography,
-    required this.lockedPreviewAnchor,
+    this.scrub = const IdleScrub(),
     required this.viewportSize,
     this.contentInsets = const EdgeInsets.fromLTRB(0, 64, 0, 88),
   });
+
+  bool get isScrubbingTypography => scrub is ActiveScrub;
+
+  TypographySettings get livePreviewTypography => switch (scrub) {
+        ActiveScrub(:final preview) => preview,
+        IdleScrub() => committedTypography,
+      };
+
+  ReadingAnchor? get lockedPreviewAnchor => switch (scrub) {
+        ActiveScrub(:final lockedAnchor) => lockedAnchor,
+        IdleScrub() => null,
+      };
 
   VirtualPageRef? get currentPageRef =>
       (currentVirtualIndex >= 0 && currentVirtualIndex < virtualPages.length)
@@ -168,10 +192,7 @@ class ReaderState {
     int? currentVirtualIndex,
     ReadingAnchor? currentAnchor,
     TypographySettings? committedTypography,
-    TypographySettings? livePreviewTypography,
-    bool? isScrubbingTypography,
-    ReadingAnchor? lockedPreviewAnchor,
-    bool clearLockedAnchor = false,
+    ScrubState? scrub,
     Size? viewportSize,
     EdgeInsets? contentInsets,
   }) {
@@ -186,13 +207,7 @@ class ReaderState {
       currentVirtualIndex: currentVirtualIndex ?? this.currentVirtualIndex,
       currentAnchor: currentAnchor ?? this.currentAnchor,
       committedTypography: committedTypography ?? this.committedTypography,
-      livePreviewTypography:
-          livePreviewTypography ?? this.livePreviewTypography,
-      isScrubbingTypography:
-          isScrubbingTypography ?? this.isScrubbingTypography,
-      lockedPreviewAnchor: clearLockedAnchor
-          ? null
-          : (lockedPreviewAnchor ?? this.lockedPreviewAnchor),
+      scrub: scrub ?? this.scrub,
       viewportSize: viewportSize ?? this.viewportSize,
       contentInsets: contentInsets ?? this.contentInsets,
     );
@@ -288,9 +303,7 @@ class ReaderController
       currentVirtualIndex: initialPageIdx,
       currentAnchor: startAnchor,
       committedTypography: typography,
-      livePreviewTypography: typography,
-      isScrubbingTypography: false,
-      lockedPreviewAnchor: null,
+      scrub: const IdleScrub(),
       viewportSize: viewportSize,
       contentInsets: contentInsets,
     );
@@ -432,57 +445,44 @@ class ReaderController
     return localIdx;
   }
 
-  /// Locks the user's current anchor before scrubbing typography sliders.
   void beginTypographyScrub() {
     final current = state.valueOrNull;
-    if (current == null || current.isScrubbingTypography) return;
+    if (current == null || current.scrub is ActiveScrub) return;
     state = AsyncData(
       current.copyWith(
-        isScrubbingTypography: true,
-        lockedPreviewAnchor: current.currentAnchor,
+        scrub: ActiveScrub(
+          preview: current.committedTypography,
+          lockedAnchor: current.currentAnchor,
+        ),
       ),
     );
   }
 
-  /// Fast-path 120fps live slider feedback: updates the preview state and
-  /// theme palette immediately without running full-chapter repagination.
   void updateLiveTypographyPreview(TypographySettings next) {
     final current = state.valueOrNull;
     if (current == null) return;
 
     ref.read(typographyProvider.notifier).update(next);
-    final layoutChanged = current.committedTypography.requiresRepagination(next);
-    if (!layoutChanged) {
-      state = AsyncData(
-        current.copyWith(
-          committedTypography: next,
-          livePreviewTypography: next,
-        ),
-      );
+    if (!current.committedTypography.requiresRepagination(next)) {
+      state = AsyncData(current.copyWith(committedTypography: next));
       return;
     }
 
+    final anchor = current.lockedPreviewAnchor ?? current.currentAnchor;
     state = AsyncData(
       current.copyWith(
-        livePreviewTypography: next,
-        isScrubbingTypography: true,
-        lockedPreviewAnchor:
-            current.lockedPreviewAnchor ?? current.currentAnchor,
+        scrub: ActiveScrub(preview: next, lockedAnchor: anchor),
       ),
     );
   }
 
-  /// Commits released typography settings, repaginating on the UI isolate in
-  /// 2.5ms chunks when layout metrics changed and returning the new page index.
   Future<int?> commitTypography(TypographySettings next) async {
     ref.read(typographyProvider.notifier).update(next);
     final current = state.valueOrNull;
     if (current == null) return null;
 
-    final layoutChanged = current.committedTypography.requiresRepagination(next);
     final anchor = current.lockedPreviewAnchor ?? current.currentAnchor;
-
-    if (!layoutChanged) {
+    if (!current.committedTypography.requiresRepagination(next)) {
       painterPool.evictChapter(current.currentChapterIndex);
       if (current.prevChapter != null) {
         painterPool.evictChapter(current.prevChapter!.chapter.chapterIndex);
@@ -501,25 +501,59 @@ class ReaderController
       state = AsyncData(
         current.copyWith(
           committedTypography: next,
-          livePreviewTypography: next,
-          isScrubbingTypography: false,
-          clearLockedAnchor: true,
+          scrub: const IdleScrub(),
         ),
       );
       return null;
     }
 
+    return _repaginateSingleWindow(
+      current: current,
+      anchor: anchor,
+      typography: next,
+    );
+  }
+
+  Future<int?> updateViewportSize(Size size, [EdgeInsets? insets]) async {
+    final current = state.valueOrNull;
+    if (current == null || size.width <= 0 || size.height <= 0) return null;
+    final nextInsets = insets ?? current.contentInsets;
+    final sizeSame = (current.viewportSize.width - size.width).abs() < 1.0 &&
+        (current.viewportSize.height - size.height).abs() < 1.0;
+    final insetsSame =
+        (current.contentInsets.top - nextInsets.top).abs() < 1.0 &&
+            (current.contentInsets.bottom - nextInsets.bottom).abs() < 1.0;
+    if (sizeSame && insetsSame) return null;
+
+    return _repaginateSingleWindow(
+      current: current,
+      anchor: current.currentAnchor,
+      typography: current.committedTypography,
+      viewportSize: size,
+      contentInsets: nextInsets,
+    );
+  }
+
+  Future<int?> _repaginateSingleWindow({
+    required ReaderState current,
+    required ReadingAnchor anchor,
+    required TypographySettings typography,
+    Size? viewportSize,
+    EdgeInsets? contentInsets,
+  }) async {
     final gen = ++_generation;
     _prewarmTimer?.cancel();
     painterPool.clear();
 
+    final resolvedViewport = viewportSize ?? current.viewportSize;
+    final resolvedInsets = contentInsets ?? current.contentInsets;
     final repaginated = await _paginateChapter(
       chapter: current.currentChapter.chapter,
       rawAnnotations: current.currentChapter.rawAnnotations,
       highlights: current.currentChapter.highlights,
-      typography: next,
-      viewportSize: current.viewportSize,
-      contentInsets: current.contentInsets,
+      typography: typography,
+      viewportSize: resolvedViewport,
+      contentInsets: resolvedInsets,
       generation: gen,
     );
     if (gen != _generation) return null;
@@ -538,58 +572,10 @@ class ReaderController
         virtualPages: flattened,
         currentVirtualIndex: targetIdx,
         currentAnchor: anchor,
-        committedTypography: next,
-        livePreviewTypography: next,
-        isScrubbingTypography: false,
-        clearLockedAnchor: true,
-      ),
-    );
-    _schedulePrewarmAdjacent(current.currentChapterIndex);
-    return targetIdx;
-  }
-
-  /// Handles viewport size or safe-area inset changes cleanly.
-  Future<int?> updateViewportSize(Size size, [EdgeInsets? insets]) async {
-    final current = state.valueOrNull;
-    if (current == null || size.width <= 0 || size.height <= 0) return null;
-    final nextInsets = insets ?? current.contentInsets;
-    final sizeSame = (current.viewportSize.width - size.width).abs() < 1.0 &&
-        (current.viewportSize.height - size.height).abs() < 1.0;
-    final insetsSame =
-        (current.contentInsets.top - nextInsets.top).abs() < 1.0 &&
-            (current.contentInsets.bottom - nextInsets.bottom).abs() < 1.0;
-    if (sizeSame && insetsSame) {
-      return null;
-    }
-
-    final gen = ++_generation;
-    _prewarmTimer?.cancel();
-    painterPool.clear();
-
-    final repaginated = await _paginateChapter(
-      chapter: current.currentChapter.chapter,
-      rawAnnotations: current.currentChapter.rawAnnotations,
-      highlights: current.currentChapter.highlights,
-      typography: current.committedTypography,
-      viewportSize: size,
-      contentInsets: nextInsets,
-      generation: gen,
-    );
-    if (gen != _generation) return null;
-
-    final targetIdx =
-        findPageForAnchor(repaginated.pages, current.currentAnchor);
-    final flattened = _flattenWindow(null, repaginated, null);
-
-    state = AsyncData(
-      current.copyWith(
-        viewportSize: size,
-        contentInsets: nextInsets,
-        clearPrev: true,
-        currentChapter: repaginated,
-        clearNext: true,
-        virtualPages: flattened,
-        currentVirtualIndex: targetIdx,
+        committedTypography: typography,
+        scrub: const IdleScrub(),
+        viewportSize: resolvedViewport,
+        contentInsets: resolvedInsets,
       ),
     );
     _schedulePrewarmAdjacent(current.currentChapterIndex);
@@ -672,30 +658,9 @@ class ReaderController
       current.manifest.bookId,
       current.currentChapterIndex,
     );
-    final highlights = _expandHighlights(
-      current.currentChapter.chapter,
-      raw,
-      current.committedTypography.palette.isDark,
-    );
-    final updatedCurrent = current.currentChapter.copyWith(
-      rawAnnotations: raw,
-      highlights: highlights,
-    );
-    final flattened = _flattenWindow(
-      current.prevChapter,
-      updatedCurrent,
-      current.nextChapter,
-    );
-    state = AsyncData(
-      current.copyWith(
-        currentChapter: updatedCurrent,
-        virtualPages: flattened,
-      ),
-    );
+    _applyCurrentAnnotations(current, raw);
   }
 
-  /// Saves or updates a highlight (including optional Markdown note) with
-  /// immediate 1-frame in-memory state update and Rust SQLite persistence.
   Future<void> saveHighlightAnnotation({
     required ActiveTextSelection selection,
     required HighlightColorToken color,
@@ -731,30 +696,11 @@ class ReaderController
       updatedAtHlc: '',
     );
 
-    final updatedRaw = [
+    _applyCurrentAnnotations(current, [
       for (final existing in current.currentChapter.rawAnnotations)
         if (existing.annotationId != annotationId) existing,
       newStored,
-    ];
-    final updatedHighlights = _expandHighlights(
-      current.currentChapter.chapter,
-      updatedRaw,
-      current.committedTypography.palette.isDark,
-    );
-    final updatedCurrent = current.currentChapter.copyWith(
-      rawAnnotations: updatedRaw,
-      highlights: updatedHighlights,
-    );
-    state = AsyncData(
-      current.copyWith(
-        currentChapter: updatedCurrent,
-        virtualPages: _flattenWindow(
-          current.prevChapter,
-          updatedCurrent,
-          current.nextChapter,
-        ),
-      ),
-    );
+    ]);
 
     try {
       await rust_lib.upsertAnnotation(
@@ -774,27 +720,34 @@ class ReaderController
           createdAtMs: PlatformInt64Util.from(nowMs),
         ),
       );
-    } catch (_) {
-      // Non-fatal in disconnected environments.
-    }
+    } catch (_) {}
   }
 
-  /// Deletes an existing highlight immediately from memory and tombstones it in SQLite.
   Future<void> deleteHighlightAnnotation(String annotationId) async {
     final current = state.valueOrNull;
     if (current == null) return;
-
-    final updatedRaw = current.currentChapter.rawAnnotations
-        .where((h) => h.annotationId != annotationId)
-        .toList(growable: false);
-    final updatedHighlights = _expandHighlights(
-      current.currentChapter.chapter,
-      updatedRaw,
-      current.committedTypography.palette.isDark,
+    _applyCurrentAnnotations(
+      current,
+      current.currentChapter.rawAnnotations
+          .where((h) => h.annotationId != annotationId)
+          .toList(growable: false),
     );
+    try {
+      await rust_lib.deleteAnnotationTombstone(annotationId: annotationId);
+    } catch (_) {}
+  }
+
+  void _applyCurrentAnnotations(
+    ReaderState current,
+    List<StoredHighlight> updatedRaw,
+  ) {
     final updatedCurrent = current.currentChapter.copyWith(
       rawAnnotations: updatedRaw,
-      highlights: updatedHighlights,
+      highlights: _expandHighlights(
+        current.currentChapter.chapter,
+        updatedRaw,
+        current.committedTypography.palette.isDark,
+      ),
     );
     state = AsyncData(
       current.copyWith(
@@ -806,12 +759,6 @@ class ReaderController
         ),
       ),
     );
-
-    try {
-      await rust_lib.deleteAnnotationTombstone(annotationId: annotationId);
-    } catch (_) {
-      // Non-fatal in disconnected environments.
-    }
   }
 
   void _schedulePrewarmAdjacent(int anchorChapter) {

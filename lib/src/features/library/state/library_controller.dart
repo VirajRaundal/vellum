@@ -12,6 +12,24 @@ import 'package:vellum/src/rust/api/library.dart' as rust_lib;
 import 'package:vellum/src/rust/storage/catalog.dart';
 import 'package:vellum/src/rust/storage/db.dart';
 
+@immutable
+sealed class ShelfFilter {
+  const ShelfFilter();
+  String? get nameOrNull => switch (this) {
+        AllBooksFilter() => null,
+        NamedShelfFilter(:final name) => name,
+      };
+}
+
+final class AllBooksFilter extends ShelfFilter {
+  const AllBooksFilter();
+}
+
+final class NamedShelfFilter extends ShelfFilter {
+  final String name;
+  const NamedShelfFilter(this.name);
+}
+
 enum LibrarySortMode { recent, title, progress }
 
 typedef PendingOcrHandler = void Function(
@@ -71,7 +89,7 @@ class LibraryState {
   final List<ShelfSummary> shelves;
   final List<LibraryAnnotationItem> annotations;
   final List<ActiveImportJob> activeImports;
-  final String? selectedTag;
+  final ShelfFilter shelfFilter;
   final LibrarySortMode sortMode;
   final String booksRootDir;
 
@@ -80,10 +98,12 @@ class LibraryState {
     this.shelves = const [],
     this.annotations = const [],
     required this.activeImports,
-    required this.selectedTag,
+    this.shelfFilter = const AllBooksFilter(),
     required this.sortMode,
     required this.booksRootDir,
   });
+
+  String? get selectedTag => shelfFilter.nameOrNull;
 
   List<ShelfSummary> get effectiveShelves {
     if (shelves.isNotEmpty) return shelves;
@@ -186,16 +206,22 @@ class LibraryState {
     List<ActiveImportJob>? activeImports,
     String? selectedTag,
     bool clearSelectedTag = false,
+    ShelfFilter? shelfFilter,
     LibrarySortMode? sortMode,
     String? booksRootDir,
   }) {
+    final resolvedFilter = shelfFilter ??
+        (clearSelectedTag
+            ? const AllBooksFilter()
+            : selectedTag != null
+                ? NamedShelfFilter(selectedTag)
+                : this.shelfFilter);
     return LibraryState(
       books: books ?? this.books,
       shelves: shelves ?? this.shelves,
       annotations: annotations ?? this.annotations,
       activeImports: activeImports ?? this.activeImports,
-      selectedTag:
-          clearSelectedTag ? null : (selectedTag ?? this.selectedTag),
+      shelfFilter: resolvedFilter,
       sortMode: sortMode ?? this.sortMode,
       booksRootDir: booksRootDir ?? this.booksRootDir,
     );
@@ -225,38 +251,40 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     final booksRootDir = p.join(docsDir.path, 'books');
     await Directory(booksRootDir).create(recursive: true);
 
-    final results = await Future.wait<dynamic>([
-      rust_lib.listLibraryBooks(),
-      rust_lib.listLibraryShelves(),
-      rust_lib.listAllAnnotations(notesOnly: false),
-    ]);
+    final (books, shelves, annotations) = await _fetchCatalogSnapshot();
     return LibraryState(
-      books: results[0] as List<BookCatalogItem>,
-      shelves: results[1] as List<ShelfSummary>,
-      annotations: results[2] as List<LibraryAnnotationItem>,
+      books: books,
+      shelves: shelves,
+      annotations: annotations,
       activeImports: const [],
-      selectedTag: null,
+      shelfFilter: const AllBooksFilter(),
       sortMode: LibrarySortMode.recent,
       booksRootDir: booksRootDir,
     );
   }
 
+  Future<
+      (
+        List<BookCatalogItem>,
+        List<ShelfSummary>,
+        List<LibraryAnnotationItem>,
+      )> _fetchCatalogSnapshot() => (
+        rust_lib.listLibraryBooks(),
+        rust_lib.listLibraryShelves(),
+        rust_lib.listAllAnnotations(notesOnly: false),
+      ).wait;
+
   Future<void> refreshBooks() async {
     final current = state.valueOrNull;
-    final results = await Future.wait<dynamic>([
-      rust_lib.listLibraryBooks(),
-      rust_lib.listLibraryShelves(),
-      rust_lib.listAllAnnotations(notesOnly: false),
-    ]);
-    if (current != null) {
-      state = AsyncData(
-        current.copyWith(
-          books: results[0] as List<BookCatalogItem>,
-          shelves: results[1] as List<ShelfSummary>,
-          annotations: results[2] as List<LibraryAnnotationItem>,
-        ),
-      );
-    }
+    if (current == null) return;
+    final (books, shelves, annotations) = await _fetchCatalogSnapshot();
+    state = AsyncData(
+      current.copyWith(
+        books: books,
+        shelves: shelves,
+        annotations: annotations,
+      ),
+    );
   }
 
   void setSelectedTag(String? tag) {

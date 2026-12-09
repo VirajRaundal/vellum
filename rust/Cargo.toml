@@ -29,19 +29,16 @@ flutter_rust_bridge = "=2.12.0"
 # Pure-Rust Lightweight PDF Text & Geometry Extractor
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 
-# Serialization & Zero-Copy Reflow Studio Cache
+# Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-rkyv = { version = "0.8", features = ["bytecheck"] }
 zstd = "0.13"
 
 # Local SQLite + FTS5 Search Engine
 rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 
-# Text Reflow, De-Hyphenation, Hashing & Parallel Processing
-rayon = "1.10"
+# Text Reflow, De-Hyphenation & Hashing
 regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
-unicode-normalization = "0.1"
 fst = "0.4"
 uuid = { version = "1.11", features = ["v7"] }
 sha2 = "0.10"
@@ -56,11 +53,14 @@ flate2 = { version = "1.0", optional = true }
 image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg"], optional = true }
 
 # Error Handling
-thiserror = "2.0"
 anyhow = "1.0"
 
-[dev-dependencies]
-criterion = "0.5"
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(frb_expand)'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+cognitive_complexity = "warn"
 
 [profile.release]
 opt-level = "z"

@@ -77,7 +77,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -564373217;
+  int get rustContentHash => -1717793229;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -150,9 +150,6 @@ abstract class RustLibApi extends BaseApi {
 
   Future<DictionaryEntry?> crateApiDictionaryLookupOfflineWord(
       {required String rawWord});
-
-  Future<int> crateApiLibraryMergeCrdtOplog(
-      {required List<OplogEntry> entries});
 
   Future<String> crateApiLibraryReadChapterJson(
       {required String bookDir, required int chapterIndex});
@@ -738,32 +735,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<int> crateApiLibraryMergeCrdtOplog(
-      {required List<OplogEntry> entries}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_list_oplog_entry(entries, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 20, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_u_32,
-        decodeErrorData: sse_decode_AnyhowException,
-      ),
-      constMeta: kCrateApiLibraryMergeCrdtOplogConstMeta,
-      argValues: [entries],
-      apiImpl: this,
-    ));
-  }
-
-  TaskConstMeta get kCrateApiLibraryMergeCrdtOplogConstMeta =>
-      const TaskConstMeta(
-        debugName: "merge_crdt_oplog",
-        argNames: ["entries"],
-      );
-
-  @override
   Future<String> crateApiLibraryReadChapterJson(
       {required String bookDir, required int chapterIndex}) {
     return handler.executeNormal(NormalTask(
@@ -772,7 +743,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(bookDir, serializer);
         sse_encode_u_32(chapterIndex, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 21, port: port_);
+            funcId: 20, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -802,7 +773,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(booksRootDir, serializer);
         sse_encode_String(reflowConfigJson, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 22, port: port_);
+            funcId: 21, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_u_32,
@@ -829,7 +800,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(oldName, serializer);
         sse_encode_String(newName, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 23, port: port_);
+            funcId: 22, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_bool,
@@ -864,7 +835,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_f_64(progressRatio, serializer);
         sse_encode_opt_String(sourceAnchorJson, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 24, port: port_);
+            funcId: 23, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -906,7 +877,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(rawQuery, serializer);
         sse_encode_u_32(limit, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 25, port: port_);
+            funcId: 24, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_list_fts_search_hit,
@@ -933,7 +904,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(bookId, serializer);
         sse_encode_list_String(shelfNames, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 26, port: port_);
+            funcId: 25, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_list_String,
@@ -965,7 +936,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(title, serializer);
         sse_encode_opt_String(author, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 27, port: port_);
+            funcId: 26, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_bool,
@@ -991,7 +962,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_box_autoadd_upsert_annotation_input(input, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 28, port: port_);
+            funcId: 27, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -1018,7 +989,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_list_prim_u_8_loose(compressedBytes, serializer);
         sse_encode_String(outPath, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 29, port: port_);
+            funcId: 28, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -1294,12 +1265,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<OplogEntry> dco_decode_list_oplog_entry(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>).map(dco_decode_oplog_entry).toList();
-  }
-
-  @protected
   Uint32List dco_decode_list_prim_u_32_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint32List;
@@ -1357,33 +1322,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       y1: dco_decode_f_32(arr[4]),
       confidence: dco_decode_f_32(arr[5]),
     );
-  }
-
-  @protected
-  OplogEntityType dco_decode_oplog_entity_type(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return OplogEntityType.values[raw as int];
-  }
-
-  @protected
-  OplogEntry dco_decode_oplog_entry(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
-    return OplogEntry(
-      hlc: dco_decode_String(arr[0]),
-      entityType: dco_decode_oplog_entity_type(arr[1]),
-      entityId: dco_decode_String(arr[2]),
-      opType: dco_decode_oplog_op_type(arr[3]),
-      payloadJson: dco_decode_String(arr[4]),
-    );
-  }
-
-  @protected
-  OplogOpType dco_decode_oplog_op_type(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return OplogOpType.values[raw as int];
   }
 
   @protected
@@ -1854,18 +1792,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<OplogEntry> sse_decode_list_oplog_entry(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <OplogEntry>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_oplog_entry(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
   Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -1942,36 +1868,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         x1: var_x1,
         y1: var_y1,
         confidence: var_confidence);
-  }
-
-  @protected
-  OplogEntityType sse_decode_oplog_entity_type(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_i_32(deserializer);
-    return OplogEntityType.values[inner];
-  }
-
-  @protected
-  OplogEntry sse_decode_oplog_entry(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_hlc = sse_decode_String(deserializer);
-    var var_entityType = sse_decode_oplog_entity_type(deserializer);
-    var var_entityId = sse_decode_String(deserializer);
-    var var_opType = sse_decode_oplog_op_type(deserializer);
-    var var_payloadJson = sse_decode_String(deserializer);
-    return OplogEntry(
-        hlc: var_hlc,
-        entityType: var_entityType,
-        entityId: var_entityId,
-        opType: var_opType,
-        payloadJson: var_payloadJson);
-  }
-
-  @protected
-  OplogOpType sse_decode_oplog_op_type(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_i_32(deserializer);
-    return OplogOpType.values[inner];
   }
 
   @protected
@@ -2421,16 +2317,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_oplog_entry(
-      List<OplogEntry> self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_oplog_entry(item, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_list_prim_u_32_strict(
       Uint32List self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2493,29 +2379,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_32(self.x1, serializer);
     sse_encode_f_32(self.y1, serializer);
     sse_encode_f_32(self.confidence, serializer);
-  }
-
-  @protected
-  void sse_encode_oplog_entity_type(
-      OplogEntityType self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.index, serializer);
-  }
-
-  @protected
-  void sse_encode_oplog_entry(OplogEntry self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.hlc, serializer);
-    sse_encode_oplog_entity_type(self.entityType, serializer);
-    sse_encode_String(self.entityId, serializer);
-    sse_encode_oplog_op_type(self.opType, serializer);
-    sse_encode_String(self.payloadJson, serializer);
-  }
-
-  @protected
-  void sse_encode_oplog_op_type(OplogOpType self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.index, serializer);
   }
 
   @protected

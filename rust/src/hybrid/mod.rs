@@ -151,50 +151,6 @@ pub fn extract_hybrid_regions_for_page(
     extracted
 }
 
-#[cfg(test)]
-pub fn should_invert_in_dark_mode(rgba: &[u8], width: u32, height: u32, kind: HybridKind) -> bool {
-    if matches!(kind, HybridKind::Equation) {
-        return true;
-    }
-
-    let mut border_total = 0u32;
-    let mut border_light = 0u32;
-    let mut fg_pixels = 0u32;
-    let mut chroma_pixels = 0u32;
-
-    for y in (0..height).step_by(2) {
-        for x in (0..width).step_by(2) {
-            let idx = ((y * width + x) * 4) as usize;
-            let (r, g, b, a) = (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]);
-            if a < 16 {
-                continue;
-            }
-            let max_c = r.max(g).max(b);
-            let min_c = r.min(g).min(b);
-            let luma = ((r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000) as u8;
-
-            let is_border = x < 8 || y < 8 || x + 8 >= width || y + 8 >= height;
-            if is_border {
-                border_total += 1;
-                if luma > 232 {
-                    border_light += 1;
-                }
-            }
-
-            if luma < 225 {
-                fg_pixels += 1;
-                if (max_c - min_c) > 28 {
-                    chroma_pixels += 1;
-                }
-            }
-        }
-    }
-
-    let light_bg = border_total > 0 && (border_light as f32 / border_total as f32) > 0.80;
-    let low_chroma = fg_pixels == 0 || (chroma_pixels as f32 / fg_pixels as f32) < 0.08;
-    light_bg && low_chroma
-}
-
 fn is_noise_rect(r: NormRect) -> bool {
     (r.width() > 0.88 && r.height() > 0.88) || (r.width() < 0.006 && r.height() < 0.006)
 }
@@ -880,75 +836,9 @@ fn mark_contained_paths(paths: &[&RawPathObj], container: NormRect, marked: &mut
 }
 
 #[cfg(test)]
-fn trim_white_borders(rgba: &[u8], width: u32, height: u32, padding: u32) -> (Vec<u8>, u32, u32, bool) {
-    if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
-        return (rgba.to_vec(), width, height, false);
-    }
-
-    let mut min_x = width;
-    let mut min_y = height;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
-    let mut found = false;
-
-    for y in 0..height {
-        for x in 0..width {
-            let idx = ((y * width + x) * 4) as usize;
-            let (r, g, b, a) = (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]);
-            if a >= 16 && (r <= 245 || g <= 245 || b <= 245) {
-                min_x = min_x.min(x);
-                min_y = min_y.min(y);
-                max_x = max_x.max(x);
-                max_y = max_y.max(y);
-                found = true;
-            }
-        }
-    }
-
-    if !found {
-        return (rgba.to_vec(), width, height, false);
-    }
-
-    let x0 = min_x.saturating_sub(padding);
-    let y0 = min_y.saturating_sub(padding);
-    let x1 = (max_x + 1 + padding).min(width);
-    let y1 = (max_y + 1 + padding).min(height);
-    let out_w = x1 - x0;
-    let out_h = y1 - y0;
-
-    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
-    for y in y0..y1 {
-        let row_start = ((y * width + x0) * 4) as usize;
-        let row_end = row_start + (out_w * 4) as usize;
-        out.extend_from_slice(&rgba[row_start..row_end]);
-    }
-    (out, out_w, out_h, true)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{PageOrigin, RawImageObj};
-
-    fn make_rgba(w: u32, h: u32, bg: [u8; 4], fg: Option<(u32, u32, [u8; 4])>) -> Vec<u8> {
-        let mut buf = vec![0u8; (w * h * 4) as usize];
-        for y in 0..h {
-            for x in 0..w {
-                let idx = ((y * w + x) * 4) as usize;
-                let px = if let Some((fx0, fx1, color)) = fg {
-                    if x >= fx0 && x < fx1 && y >= 12 && y < h.saturating_sub(12) {
-                        color
-                    } else {
-                        bg
-                    }
-                } else {
-                    bg
-                };
-                buf[idx..idx + 4].copy_from_slice(&px);
-            }
-        }
-        buf
-    }
 
     fn span(text: &str, x0: f32, y0: f32, x1: f32, y1: f32) -> RawTextSpan {
         RawTextSpan {
@@ -972,21 +862,6 @@ mod tests {
         .into_iter()
         .map(str::to_string)
         .collect()
-    }
-
-    #[test]
-    fn classifies_dark_mode_inversion() {
-        // Equations always invert
-        let eq_rgba = make_rgba(40, 40, [0, 0, 0, 255], None);
-        assert!(should_invert_in_dark_mode(&eq_rgba, 40, 40, HybridKind::Equation));
-
-        // Monochrome diagram on white background -> invert
-        let diagram = make_rgba(40, 40, [255, 255, 255, 255], Some((14, 26, [20, 20, 20, 255])));
-        assert!(should_invert_in_dark_mode(&diagram, 40, 40, HybridKind::Figure));
-
-        // Colorful chart/photo on white background -> do NOT invert
-        let photo = make_rgba(40, 40, [255, 255, 255, 255], Some((12, 28, [220, 40, 40, 255])));
-        assert!(!should_invert_in_dark_mode(&photo, 40, 40, HybridKind::Figure));
     }
 
     #[test]
@@ -1094,15 +969,6 @@ mod tests {
 
     #[test]
     fn extracts_lightweight_hybrid_figure_metadata_without_disk_writes() {
-        let (trimmed, w, h, found) = trim_white_borders(
-            &make_rgba(64, 64, [255, 255, 255, 255], Some((22, 42, [10, 10, 10, 255]))),
-            64,
-            64,
-            8,
-        );
-        assert!(found);
-        assert!(w > 0 && h > 0 && !trimmed.is_empty());
-
         let mut page = RawPage {
             page_index: 3,
             width_pt: 612.0,

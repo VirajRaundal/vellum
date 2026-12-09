@@ -163,7 +163,7 @@ sealed class SemanticBlock {
   factory SemanticBlock.fromJson(Map<String, dynamic> json) {
     final type = json['type'] as String;
     final id = (json['id'] as num).toInt();
-    final sourceMap = _parseSourceMap(json['source_map']);
+    final sourceMap = _parseJsonList(json['source_map'], SourceAnchorDto.fromJson);
 
     return switch (type) {
       'heading' => HeadingBlock(
@@ -175,14 +175,14 @@ sealed class SemanticBlock {
       'paragraph' => ParagraphBlock(
           id: id,
           text: json['text'] as String,
-          spans: _parseSpans(json['spans']),
+          spans: _parseJsonList(json['spans'], InlineSpanDto.fromJson),
           indent: json['indent'] as bool? ?? false,
           sourceMap: sourceMap,
         ),
       'blockquote' => BlockquoteBlock(
           id: id,
           text: json['text'] as String,
-          spans: _parseSpans(json['spans']),
+          spans: _parseJsonList(json['spans'], InlineSpanDto.fromJson),
           sourceMap: sourceMap,
         ),
       'code_block' => CodeBlock(
@@ -216,18 +216,12 @@ sealed class SemanticBlock {
     };
   }
 
-  static List<SourceAnchorDto> _parseSourceMap(dynamic raw) {
+  static List<T> _parseJsonList<T>(
+    Object? raw,
+    T Function(Map<String, dynamic>) decode,
+  ) {
     if (raw is! List) return const [];
-    return raw
-        .map((e) => SourceAnchorDto.fromJson(e as Map<String, dynamic>))
-        .toList(growable: false);
-  }
-
-  static List<InlineSpanDto> _parseSpans(dynamic raw) {
-    if (raw is! List) return const [];
-    return raw
-        .map((e) => InlineSpanDto.fromJson(e as Map<String, dynamic>))
-        .toList(growable: false);
+    return [for (final e in raw) decode(e as Map<String, dynamic>)];
   }
 }
 

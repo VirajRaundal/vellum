@@ -1,6 +1,4 @@
-use crate::storage::db::{
-    now_unix_ms, AnnotationKind, OplogEntityType, OplogOpType, VellumDb,
-};
+use crate::storage::db::{now_unix_ms, AnnotationKind, VellumDb};
 use anyhow::Result;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -133,9 +131,9 @@ pub fn find_live_book_by_sha256(db: &VellumDb, content_sha256: &str) -> Result<O
 
 pub fn upsert_imported_book(db: &VellumDb, input: &ImportBookInput) -> Result<String> {
     let now_ms = now_unix_ms() as i64;
+    let stamp = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
         tx.execute(
             "INSERT INTO books (
                  book_id, content_sha256, title, author, language,
@@ -170,7 +168,7 @@ pub fn upsert_imported_book(db: &VellumDb, input: &ImportBookInput) -> Result<St
                 i32::from(input.source_pdf_archived),
                 input.reflow_config_json,
                 now_ms,
-                hlc
+                stamp
             ],
         )?;
 
@@ -178,20 +176,6 @@ pub fn upsert_imported_book(db: &VellumDb, input: &ImportBookInput) -> Result<St
             "SELECT book_id FROM books WHERE content_sha256 = ?1",
             params![input.content_sha256],
             |r| r.get(0),
-        )?;
-        let payload = serde_json::json!({
-            "title": input.title,
-            "author": input.author,
-            "last_opened_at_ms": now_ms,
-        })
-        .to_string();
-        VellumDb::record_oplog(
-            &tx,
-            &hlc,
-            OplogEntityType::Book,
-            &actual_book_id,
-            OplogOpType::Upsert,
-            &payload,
         )?;
         tx.commit()?;
         Ok(actual_book_id)
@@ -205,9 +189,9 @@ pub fn record_reflow_recompile(
     total_words: u32,
     reflow_config_json: &str,
 ) -> Result<u32> {
+    let stamp = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
         tx.execute(
             "UPDATE books
              SET total_chapters = ?1,
@@ -216,7 +200,7 @@ pub fn record_reflow_recompile(
                  reflow_revision = reflow_revision + 1,
                  updated_at_hlc = ?4
              WHERE book_id = ?5",
-            params![total_chapters, total_words, reflow_config_json, hlc, book_id],
+            params![total_chapters, total_words, reflow_config_json, stamp, book_id],
         )?;
         let rev: u32 = tx.query_row(
             "SELECT reflow_revision FROM books WHERE book_id = ?1",
@@ -237,34 +221,17 @@ pub fn update_book_metadata(
     let clean_title = title.trim();
     anyhow::ensure!(!clean_title.is_empty(), "Book title cannot be empty");
     let clean_author = author.map(str::trim).filter(|s| !s.is_empty());
+    let stamp = db.next_stamp();
 
     let updated = db.with_writer(|conn| {
-        let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
-        let rows = tx.execute(
+        let rows = conn.execute(
             "UPDATE books
              SET title = ?1,
                  author = ?2,
                  updated_at_hlc = ?3
              WHERE book_id = ?4 AND deleted_at_hlc IS NULL",
-            params![clean_title, clean_author, hlc, book_id],
+            params![clean_title, clean_author, stamp, book_id],
         )?;
-        if rows > 0 {
-            let payload = serde_json::json!({
-                "title": clean_title,
-                "author": clean_author,
-            })
-            .to_string();
-            VellumDb::record_oplog(
-                &tx,
-                &hlc,
-                OplogEntityType::Book,
-                book_id,
-                OplogOpType::Upsert,
-                &payload,
-            )?;
-        }
-        tx.commit()?;
         Ok(rows > 0)
     })?;
     if updated {
@@ -388,10 +355,9 @@ pub fn update_reading_anchor_location_only(
     source_anchor_json: Option<&str>,
 ) -> Result<()> {
     let clamped = progress_ratio.clamp(0.0, 1.0);
+    let stamp = db.next_stamp();
     db.with_writer(|conn| {
-        let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
-        tx.execute(
+        conn.execute(
             "UPDATE reading_anchors
              SET chapter_index = ?1,
                  block_id = ?2,
@@ -400,20 +366,18 @@ pub fn update_reading_anchor_location_only(
                  furthest_ratio = MAX(furthest_ratio, ?4),
                  source_anchor_json = COALESCE(?5, source_anchor_json),
                  updated_at_hlc = ?6,
-                 updated_by_device = ?7
-             WHERE book_id = ?8",
+                 updated_by_device = 'local'
+             WHERE book_id = ?7",
             params![
                 chapter_index,
                 block_id,
                 utf16_offset,
                 clamped,
                 source_anchor_json,
-                hlc,
-                db.device_id(),
+                stamp,
                 book_id
             ],
         )?;
-        tx.commit()?;
         Ok(())
     })
 }
@@ -427,10 +391,9 @@ pub fn remap_annotation_coordinates(
     end_block_id: u32,
     end_utf16: u32,
 ) -> Result<()> {
+    let stamp = db.next_stamp();
     db.with_writer(|conn| {
-        let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
-        tx.execute(
+        conn.execute(
             "UPDATE annotations
              SET chapter_index = ?1,
                  start_block_id = ?2,
@@ -445,11 +408,10 @@ pub fn remap_annotation_coordinates(
                 start_utf16,
                 end_block_id,
                 end_utf16,
-                hlc,
+                stamp,
                 annotation_id
             ],
         )?;
-        tx.commit()?;
         Ok(())
     })
 }
@@ -461,9 +423,9 @@ pub fn assign_book_tag(
     color_hex: Option<&str>,
 ) -> Result<String> {
     let trimmed = tag_name.trim();
+    let hlc = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
         let existing_tag_id: Option<String> = tx
             .query_row(
                 "SELECT tag_id FROM tags WHERE name = ?1",
@@ -552,10 +514,10 @@ pub fn create_shelf(db: &VellumDb, name: &str, color_hex: Option<&str>) -> Resul
     let trimmed = name.trim();
     anyhow::ensure!(!trimmed.is_empty(), "Shelf name cannot be empty");
     let clean_color = color_hex.map(str::trim).filter(|s| !s.is_empty());
+    let hlc = db.next_stamp();
 
     let shelf = db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
         let existing: Option<(String, Option<String>)> = tx
             .query_row(
                 "SELECT tag_id, color_hex FROM tags WHERE name = ?1 COLLATE NOCASE",
@@ -587,19 +549,6 @@ pub fn create_shelf(db: &VellumDb, name: &str, color_hex: Option<&str>) -> Resul
                 (id, clean_color.map(str::to_string))
             }
         };
-        let payload = serde_json::json!({
-            "name": trimmed,
-            "color_hex": resolved_color,
-        })
-        .to_string();
-        VellumDb::record_oplog(
-            &tx,
-            &hlc,
-            OplogEntityType::Tag,
-            &tag_id,
-            OplogOpType::Upsert,
-            &payload,
-        )?;
         let cnt: i64 = tx.query_row(
             "SELECT COUNT(DISTINCT b.book_id)
              FROM book_tags bt
@@ -627,18 +576,18 @@ pub fn rename_shelf(db: &VellumDb, old_name: &str, new_name: &str) -> Result<boo
     if clean_old.eq_ignore_ascii_case(clean_new) && clean_old == clean_new {
         return Ok(true);
     }
+    let hlc = db.next_stamp();
 
     let updated = db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
-        let tag_row: Option<(String, Option<String>)> = tx
+        let tag_id: Option<String> = tx
             .query_row(
-                "SELECT tag_id, color_hex FROM tags WHERE name = ?1 COLLATE NOCASE AND deleted_at_hlc IS NULL",
+                "SELECT tag_id FROM tags WHERE name = ?1 COLLATE NOCASE AND deleted_at_hlc IS NULL",
                 params![clean_old],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .optional()?;
-        let Some((tag_id, color_hex)) = tag_row else {
+        let Some(tag_id) = tag_id else {
             return Ok(false);
         };
         let conflict: Option<String> = tx
@@ -654,19 +603,6 @@ pub fn rename_shelf(db: &VellumDb, old_name: &str, new_name: &str) -> Result<boo
             "UPDATE tags SET name = ?1, updated_at_hlc = ?2 WHERE tag_id = ?3",
             params![clean_new, hlc, tag_id],
         )?;
-        let payload = serde_json::json!({
-            "name": clean_new,
-            "color_hex": color_hex,
-        })
-        .to_string();
-        VellumDb::record_oplog(
-            &tx,
-            &hlc,
-            OplogEntityType::Tag,
-            &tag_id,
-            OplogOpType::Upsert,
-            &payload,
-        )?;
         tx.commit()?;
         Ok(true)
     })?;
@@ -681,10 +617,10 @@ pub fn delete_shelf(db: &VellumDb, name: &str) -> Result<bool> {
     if trimmed.is_empty() {
         return Ok(false);
     }
+    let hlc = db.next_stamp();
 
     let deleted = db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
         let tag_id: Option<String> = tx
             .query_row(
                 "SELECT tag_id FROM tags WHERE name = ?1 COLLATE NOCASE AND deleted_at_hlc IS NULL",
@@ -702,14 +638,6 @@ pub fn delete_shelf(db: &VellumDb, name: &str) -> Result<bool> {
         tx.execute(
             "UPDATE tags SET deleted_at_hlc = ?1, updated_at_hlc = ?1 WHERE tag_id = ?2",
             params![hlc, tag_id],
-        )?;
-        VellumDb::record_oplog(
-            &tx,
-            &hlc,
-            OplogEntityType::Tag,
-            &tag_id,
-            OplogOpType::Delete,
-            "{}",
         )?;
         tx.commit()?;
         Ok(true)
@@ -736,9 +664,9 @@ pub fn set_book_shelves(
         }
     }
 
+    let hlc = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
 
         tx.execute(
             "UPDATE book_tags
@@ -770,15 +698,6 @@ pub fn set_book_shelves(
                          VALUES (?1, ?2, NULL, ?3, NULL)",
                         params![id, name, hlc],
                     )?;
-                    let payload = serde_json::json!({ "name": name }).to_string();
-                    VellumDb::record_oplog(
-                        &tx,
-                        &hlc,
-                        OplogEntityType::Tag,
-                        &id,
-                        OplogOpType::Upsert,
-                        &payload,
-                    )?;
                     id
                 }
             };
@@ -789,15 +708,6 @@ pub fn set_book_shelves(
                      updated_at_hlc = excluded.updated_at_hlc,
                      deleted_at_hlc = NULL",
                 params![book_id, tag_id, hlc],
-            )?;
-            let link_id = format!("{book_id}:{tag_id}");
-            VellumDb::record_oplog(
-                &tx,
-                &hlc,
-                OplogEntityType::BookTag,
-                &link_id,
-                OplogOpType::Upsert,
-                &serde_json::json!({ "book_id": book_id, "tag_id": tag_id }).to_string(),
             )?;
         }
 
@@ -866,9 +776,9 @@ pub fn list_all_annotations(
 }
 
 pub fn soft_delete_book(db: &VellumDb, book_id: &str) -> Result<bool> {
+    let hlc = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let hlc = db.next_hlc_in_tx(&tx)?;
         let changed = tx.execute(
             "UPDATE books
              SET deleted_at_hlc = ?1, updated_at_hlc = ?1
@@ -884,14 +794,6 @@ pub fn soft_delete_book(db: &VellumDb, book_id: &str) -> Result<bool> {
             tx.execute(
                 "DELETE FROM block_fts_meta WHERE book_id = ?1",
                 params![book_id],
-            )?;
-            VellumDb::record_oplog(
-                &tx,
-                &hlc,
-                OplogEntityType::Book,
-                book_id,
-                OplogOpType::Delete,
-                "{}",
             )?;
         }
         tx.commit()?;
@@ -1050,29 +952,70 @@ mod tests {
         assert_eq!(ch2[0].start_block_id, 4);
         assert_eq!(list_all_active_annotations_raw(&db, "bk-1")?.len(), 1);
 
-        // Shelf CRUD & multi-book annotations view
+        assert!(soft_delete_book(&db, "bk-1")?);
+        assert!(find_live_book_by_sha256(&db, "deadbeef")?.is_none());
+        assert!(list_library_books(&db)?.is_empty());
+        assert!(get_book_summary(&db, "bk-1")?.is_none());
+
+        cleanup_db(&db_path);
+        Ok(())
+    }
+
+    #[test]
+    fn shelf_crud_and_library_annotations_work() -> Result<()> {
+        let db_path = std::env::temp_dir().join(format!("vellum_shelves_{}.db", std::process::id()));
+        cleanup_db(&db_path);
+        let db = VellumDb::open(&db_path)?;
+        upsert_imported_book(
+            &db,
+            &ImportBookInput {
+                book_id: "bk-2".into(),
+                content_sha256: "cafebabe".into(),
+                title: "Types & Languages".into(),
+                author: Some("B. Pierce".into()),
+                language: "en".into(),
+                total_source_pages: 50,
+                total_chapters: 3,
+                total_words: 10_000,
+                cover_rel_path: None,
+                source_pdf_archived: false,
+                reflow_config_json: "{}".into(),
+            },
+        )?;
+        assign_book_tag(&db, "bk-2", "Programming", Some("#4A90E2"))?;
+        db.upsert_annotation(&UpsertAnnotationInput {
+            annotation_id: "hl-2".into(),
+            book_id: "bk-2".into(),
+            kind: AnnotationKind::Highlight,
+            chapter_index: 1,
+            start_block_id: 2,
+            start_utf16: 0,
+            end_block_id: 2,
+            end_utf16: 10,
+            quoted_text: "type safety".into(),
+            note_markdown: None,
+            color_token: "amber".into(),
+            source_anchors_json: "[]".into(),
+            created_at_ms: 1_700_000_000_000,
+        })?;
+
         let shelf_created = create_shelf(&db, "Research", Some("#10B981"))?;
         assert_eq!(shelf_created.name, "Research");
         assert_eq!(shelf_created.book_count, 0);
-        let assigned = set_book_shelves(&db, "bk-1", &["Research".into(), "CS Theory".into()])?;
+        let assigned = set_book_shelves(&db, "bk-2", &["Research".into(), "CS Theory".into()])?;
         assert_eq!(assigned, vec!["CS Theory", "Research"]);
         assert!(rename_shelf(&db, "Research", "ML Research")?);
         let shelves = list_library_shelves(&db)?;
-        assert_eq!(shelves.len(), 4);
+        assert_eq!(shelves.len(), 3);
         assert!(shelves.iter().any(|s| s.name == "ML Research" && s.book_count == 1));
         assert!(shelves.iter().any(|s| s.name == "Programming" && s.book_count == 0));
         assert!(delete_shelf(&db, "CS Theory")?);
-        assert_eq!(list_book_tag_names(&db, "bk-1")?, vec!["ML Research"]);
+        assert_eq!(list_book_tag_names(&db, "bk-2")?, vec!["ML Research"]);
 
         let all_anns = list_all_annotations(&db, None, Some("amber"), false)?;
         assert_eq!(all_anns.len(), 1);
         assert_eq!(all_anns[0].book_title, "Types & Languages");
         assert!(list_all_annotations(&db, None, None, true)?.is_empty());
-
-        assert!(soft_delete_book(&db, "bk-1")?);
-        assert!(find_live_book_by_sha256(&db, "deadbeef")?.is_none());
-        assert!(list_library_books(&db)?.is_empty());
-        assert!(get_book_summary(&db, "bk-1")?.is_none());
 
         cleanup_db(&db_path);
         Ok(())

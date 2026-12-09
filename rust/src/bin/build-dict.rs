@@ -15,7 +15,11 @@ use std::time::Instant;
 #[command(name = "build-dict", version, about)]
 struct Cli {
     /// Path to kaikki.org-dictionary-English.jsonl (or .jsonl.gz)
-    input_jsonl: PathBuf,
+    input_jsonl: Option<PathBuf>,
+
+    /// Rebuild only the de-hyphenation FST from an existing SQLite dictionary + optional wordlist
+    #[arg(long)]
+    fst_from_db: Option<PathBuf>,
 
     /// Output path for read-only SQLite dictionary asset
     #[arg(short, long, default_value = "../assets/dictionaries/vellum_en_dict.db")]
@@ -119,10 +123,46 @@ const ARCHAIC_TAGS: &[&str] = &["obsolete", "archaic", "historical", "dated"];
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(db_path) = &cli.fst_from_db {
+        let fst_out = cli
+            .out_fst
+            .as_deref()
+            .context("--out-fst is required with --fst-from-db")?;
+        return build_fst_from_sqlite(db_path, fst_out);
+    }
     build_dictionary(&cli)
 }
 
+fn build_fst_from_sqlite(db_path: &Path, out_fst: &Path) -> Result<()> {
+    let conn = Connection::open(db_path)?;
+    let mut words = BTreeSet::new();
+    for sql in ["SELECT word FROM lemmas", "SELECT form FROM inflections"] {
+        let mut stmt = conn.prepare(sql)?;
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let w = row?.trim().to_lowercase();
+            if is_valid_fst_word(&w) {
+                words.insert(w);
+            }
+        }
+    }
+    if let Ok(sys_words) = fs::read_to_string("/usr/share/dict/words") {
+        for line in sys_words.lines() {
+            let w = line.trim();
+            if is_valid_fst_word(w) {
+                words.insert(w.to_string());
+            }
+        }
+    }
+    write_compressed_fst(out_fst, &words)?;
+    println!("Built FST with {} words -> {}", words.len(), out_fst.display());
+    Ok(())
+}
+
 fn build_dictionary(cli: &Cli) -> Result<()> {
+    let input_jsonl = cli
+        .input_jsonl
+        .as_deref()
+        .context("input_jsonl is required unless --fst-from-db is passed")?;
     let start = Instant::now();
 
     if let Some(parent) = cli.out_db.parent() {
@@ -165,7 +205,7 @@ fn build_dictionary(cli: &Cli) -> Result<()> {
          );",
     )?;
 
-    let reader = open_streaming_reader(&cli.input_jsonl)?;
+    let reader = open_streaming_reader(input_jsonl)?;
 
     let mut lemma_ids: HashMap<String, i64> = HashMap::with_capacity(200_000);
     let mut lemma_sense_counts: HashMap<i64, usize> = HashMap::with_capacity(200_000);
@@ -178,7 +218,7 @@ fn build_dictionary(cli: &Cli) -> Result<()> {
     let mut lines_read: u64 = 0;
     let mut senses_inserted: u64 = 0;
 
-    println!("Streaming Kaikki dump: {}", cli.input_jsonl.display());
+    println!("Streaming Kaikki dump: {}", input_jsonl.display());
 
     {
         let tx = conn.transaction()?;
@@ -612,7 +652,8 @@ mod tests {
         fs::write(&jsonl_path, SYNTHETIC_KAIKKI_15_LINES)?;
 
         let cli = Cli {
-            input_jsonl: jsonl_path.clone(),
+            input_jsonl: Some(jsonl_path.clone()),
+            fst_from_db: None,
             out_db: db_path.clone(),
             out_fst: Some(fst_path.clone()),
             max_senses_per_pos: 4,

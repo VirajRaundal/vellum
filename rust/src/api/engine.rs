@@ -2,7 +2,7 @@ use crate::api::library::try_get_library_db;
 use crate::backend::lopdf_extract::LopdfBackend;
 use crate::backend::PdfBackend;
 use crate::frb_generated::StreamSink;
-use crate::model::ReflowConfig;
+use crate::model::{CachedBookGeometry, ReflowConfig};
 use crate::pipeline::compiler::{
     compile_geometry_to_bundle, get_dehyphen_dict, load_dehyphen_fst_from_file,
 };
@@ -11,7 +11,6 @@ use crate::pipeline::triage::{classify_page, PageTriage};
 use crate::storage::catalog::{
     find_live_book_by_sha256, record_reflow_recompile, upsert_imported_book, ImportBookInput,
 };
-use crate::storage::geometry::CachedBookGeometry;
 use anyhow::{Context, Result};
 use flutter_rust_bridge::frb;
 use sha2::{Digest, Sha256};

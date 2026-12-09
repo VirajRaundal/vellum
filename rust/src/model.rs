@@ -1,11 +1,8 @@
-use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 /// Normalized top-left coordinates in `[0.0, 1.0]` relative to page width/height.
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, Copy, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct NormRect {
     pub x0: f32,
     pub y0: f32,
@@ -68,17 +65,13 @@ impl NormRect {
     }
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageOrigin {
     DigitalPdf,
     OfflineOcr,
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct RawTextSpan {
     pub text: String,
     pub rect: NormRect,
@@ -91,27 +84,21 @@ pub struct RawTextSpan {
     pub rotation_deg: f32,
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, Copy, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct RawHorizontalRule {
     pub x0: f32,
     pub x1: f32,
     pub y: f32,
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct RawImageObj {
     pub rect: NormRect,
     pub pixel_width: u32,
     pub pixel_height: u32,
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct RawPathObj {
     pub rect: NormRect,
     pub is_stroked: bool,
@@ -121,9 +108,7 @@ pub struct RawPathObj {
     pub segment_count: u32,
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct RawPage {
     pub page_index: u32,
     pub width_pt: f32,
@@ -136,14 +121,23 @@ pub struct RawPage {
     pub origin: PageOrigin,
 }
 
-#[derive(
-    Archive, RkyvSerialize, RkyvDeserialize, Serialize, Deserialize, Debug, Clone, PartialEq,
-)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct OutlineEntry {
     pub title: String,
     pub level: u8,
     pub page_index: u32,
     pub dest_y_norm: Option<f32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CachedBookGeometry {
+    pub schema_version: u16,
+    pub total_source_pages: u32,
+    pub title: String,
+    pub author: Option<String>,
+    pub language: String,
+    pub outline: Vec<OutlineEntry>,
+    pub pages: Vec<RawPage>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

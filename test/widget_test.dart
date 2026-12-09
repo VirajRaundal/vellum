@@ -9,7 +9,6 @@ class _EmptyTestLibraryController extends LibraryController {
   Future<LibraryState> build() async => const LibraryState(
         books: [],
         activeImports: [],
-        selectedTag: null,
         sortMode: LibrarySortMode.recent,
         booksRootDir: '/tmp/vellum_test_books',
       );

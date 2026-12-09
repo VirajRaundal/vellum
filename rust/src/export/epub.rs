@@ -130,11 +130,13 @@ const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </container>
 "#;
 
+type PreparedEpubImages = (Vec<PreparedImage>, HashMap<String, String>, Option<String>);
+
 fn prepare_epub_images(
     book_dir: &Path,
     _chapters: &[ChapterDoc],
     policy: EpubImagePolicy,
-) -> Result<(Vec<PreparedImage>, HashMap<String, String>, Option<String>)> {
+) -> Result<PreparedEpubImages> {
     let mut images = Vec::new();
     let href_map = HashMap::new();
     let mut cover_id: Option<String> = None;

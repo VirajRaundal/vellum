@@ -3,7 +3,7 @@ use crate::storage::catalog::{
     self, BookCatalogItem, LibraryAnnotationItem, ShelfSummary, StoredHighlight,
     StoredReadingAnchor,
 };
-use crate::storage::db::{FtsSearchHit, OplogEntry, UpsertAnnotationInput, VellumDb};
+use crate::storage::db::{FtsSearchHit, UpsertAnnotationInput, VellumDb};
 use anyhow::{Context, Result};
 use flutter_rust_bridge::frb;
 use std::path::Path;
@@ -183,10 +183,4 @@ pub fn delete_shelf(name: String) -> Result<bool> {
 #[frb]
 pub fn set_book_shelves(book_id: String, shelf_names: Vec<String>) -> Result<Vec<String>> {
     catalog::set_book_shelves(get_library_db()?, &book_id, &shelf_names)
-}
-
-#[frb]
-pub fn merge_crdt_oplog(entries: Vec<OplogEntry>) -> Result<u32> {
-    let applied = get_library_db()?.apply_remote_oplog(&entries)?;
-    Ok(applied as u32)
 }
