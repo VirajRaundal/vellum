@@ -1,9 +1,10 @@
 use crate::export::xhtml::{escape_xml, render_chapter_xhtml};
-use crate::model::{BookManifest, ChapterDoc, SemanticBlock, TocNode};
+use crate::model::{BookManifest, ChapterDoc, TocNode};
+use crate::pipeline::compiler::read_chapter_doc_zst;
 use anyhow::{Context, Result};
 use image::codecs::jpeg::JpegEncoder;
 use image::ImageFormat;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{Cursor, Write as _};
@@ -52,9 +53,13 @@ pub fn export_book_to_epub(
 
     let mut chapters = Vec::with_capacity(manifest.chapters.len());
     for cm in &manifest.chapters {
-        let ch_raw = fs::read_to_string(book_dir.join(&cm.file_name))
-            .with_context(|| format!("Missing chapter file {}", cm.file_name))?;
-        chapters.push(serde_json::from_str::<ChapterDoc>(&ch_raw)?);
+        if let Ok(ch) = read_chapter_doc_zst(book_dir, cm.chapter_index) {
+            chapters.push(ch);
+        } else {
+            let ch_raw = fs::read_to_string(book_dir.join(&cm.file_name))
+                .with_context(|| format!("Missing chapter file {}", cm.file_name))?;
+            chapters.push(serde_json::from_str::<ChapterDoc>(&ch_raw)?);
+        }
     }
 
     let (images, asset_href_map, cover_id) = prepare_epub_images(book_dir, &chapters, policy)?;
@@ -123,17 +128,26 @@ const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 fn prepare_epub_images(
     book_dir: &Path,
-    chapters: &[ChapterDoc],
+    _chapters: &[ChapterDoc],
     policy: EpubImagePolicy,
 ) -> Result<(Vec<PreparedImage>, HashMap<String, String>, Option<String>)> {
     let mut images = Vec::new();
-    let mut href_map = HashMap::new();
-    let mut seen_assets = HashSet::new();
+    let href_map = HashMap::new();
     let mut cover_id: Option<String> = None;
 
-    let cover_path = book_dir.join("cover.webp");
-    if cover_path.exists() {
-        let raw = fs::read(&cover_path)?;
+    let cover_jpg = book_dir.join("cover.jpg");
+    let cover_webp = book_dir.join("cover.webp");
+    if cover_jpg.exists() {
+        let raw = fs::read(&cover_jpg)?;
+        cover_id = Some("cover-img".to_string());
+        images.push(PreparedImage {
+            id: "cover-img".to_string(),
+            zip_path: "OEBPS/images/cover.jpg".to_string(),
+            media_type: "image/jpeg",
+            bytes: raw,
+        });
+    } else if cover_webp.exists() {
+        let raw = fs::read(&cover_webp)?;
         let (ext, media_type, bytes) = transcode_asset(&raw, false, policy)?;
         let file_name = format!("cover.{ext}");
         cover_id = Some("cover-img".to_string());
@@ -143,43 +157,6 @@ fn prepare_epub_images(
             media_type,
             bytes,
         });
-    }
-
-    let mut fig_idx = 0usize;
-    for ch in chapters {
-        for blk in &ch.blocks {
-            if let SemanticBlock::HybridFigure {
-                asset_path,
-                invert_in_dark_mode,
-                ..
-            } = blk
-            {
-                if !seen_assets.insert(asset_path.clone()) {
-                    continue;
-                }
-                let src_file = book_dir.join(asset_path);
-                if !src_file.exists() {
-                    continue;
-                }
-                let raw = fs::read(&src_file)?;
-                let (ext, media_type, bytes) =
-                    transcode_asset(&raw, *invert_in_dark_mode, policy)?;
-                fig_idx += 1;
-                let id = format!("img_{fig_idx:04}");
-                let stem = Path::new(asset_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("figure");
-                let file_name = format!("{stem}_{fig_idx}.{ext}");
-                href_map.insert(asset_path.clone(), format!("../images/{file_name}"));
-                images.push(PreparedImage {
-                    id,
-                    zip_path: format!("OEBPS/images/{file_name}"),
-                    media_type,
-                    bytes,
-                });
-            }
-        }
     }
 
     Ok((images, href_map, cover_id))
@@ -374,8 +351,8 @@ fn render_content_opf(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ChapterMeta, HybridKind, ReflowConfig, SplitStrategyUsed};
-    use image::{DynamicImage, RgbaImage};
+    use crate::model::{ChapterMeta, HybridKind, ReflowConfig, SemanticBlock, SplitStrategyUsed};
+    use image::RgbImage;
     use std::io::Read;
     use zip::ZipArchive;
 
@@ -388,12 +365,9 @@ mod tests {
         fs::create_dir_all(dir.join("chapters"))?;
         fs::create_dir_all(dir.join("assets"))?;
 
-        // Write dummy cover.webp and diagram fig_p0_0.webp
-        let rgba = RgbaImage::from_pixel(16, 16, image::Rgba([255, 255, 255, 255]));
-        DynamicImage::ImageRgba8(rgba).save_with_format(dir.join("cover.webp"), ImageFormat::WebP)?;
-        let diag = RgbaImage::from_pixel(16, 16, image::Rgba([0, 0, 0, 255]));
-        DynamicImage::ImageRgba8(diag)
-            .save_with_format(dir.join("assets/fig_p0_0.webp"), ImageFormat::WebP)?;
+        // Write dummy cover.jpg and verify compressed chapter + lightweight figure metadata
+        let rgb = RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]));
+        rgb.save_with_format(dir.join("cover.jpg"), ImageFormat::Jpeg)?;
 
         let ch0 = ChapterDoc {
             chapter_index: 0,
@@ -409,7 +383,8 @@ mod tests {
                 SemanticBlock::HybridFigure {
                     id: 2,
                     kind: HybridKind::Equation,
-                    asset_path: "assets/fig_p0_0.webp".into(),
+                    source_page: 0,
+                    crop_rect: crate::model::NormRect::new_clamped(0.1, 0.2, 0.9, 0.4),
                     aspect_ratio: 1.0,
                     invert_in_dark_mode: true,
                     caption: Some("Eq 1".into()),
@@ -464,7 +439,6 @@ mod tests {
         assert!(opf.contains("dcterms:modified"));
         assert!(opf.contains("properties=\"cover-image\""));
         assert!(opf.contains("image/jpeg"));
-        assert!(opf.contains("image/png"));
 
         assert!(archive.by_name("META-INF/container.xml").is_ok());
         assert!(archive.by_name("OEBPS/nav.xhtml").is_ok());

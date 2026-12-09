@@ -54,5 +54,10 @@ Future<List<FtsSearchHit>> searchLibraryFts(
     RustLib.instance.api.crateApiLibrarySearchLibraryFts(
         bookId: bookId, rawQuery: rawQuery, limit: limit);
 
+Future<String> readChapterJson(
+        {required String bookDir, required int chapterIndex}) =>
+    RustLib.instance.api.crateApiLibraryReadChapterJson(
+        bookDir: bookDir, chapterIndex: chapterIndex);
+
 Future<int> mergeCrdtOplog({required List<OplogEntry> entries}) =>
     RustLib.instance.api.crateApiLibraryMergeCrdtOplog(entries: entries);

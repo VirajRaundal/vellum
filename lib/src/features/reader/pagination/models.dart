@@ -194,7 +194,15 @@ sealed class SemanticBlock {
       'hybrid_figure' => HybridFigureBlock(
           id: id,
           kind: HybridKindDto.fromWire(json['kind'] as String? ?? 'figure'),
-          assetPath: json['asset_path'] as String,
+          sourcePage: (json['source_page'] as num?)?.toInt() ??
+              (sourceMap.isNotEmpty ? sourceMap.first.page : 0),
+          cropRect: json['crop_rect'] != null
+              ? NormRectDto.fromJson(
+                  json['crop_rect'] as Map<String, dynamic>,
+                )
+              : (sourceMap.isNotEmpty
+                  ? sourceMap.first.rect
+                  : const NormRectDto(x0: 0, y0: 0, x1: 1, y1: 1)),
           aspectRatio: (json['aspect_ratio'] as num).toDouble(),
           invertInDarkMode: json['invert_in_dark_mode'] as bool? ?? false,
           caption: json['caption'] as String?,
@@ -293,7 +301,8 @@ final class HybridFigureBlock extends SemanticBlock {
   @override
   final int id;
   final HybridKindDto kind;
-  final String assetPath;
+  final int sourcePage;
+  final NormRectDto cropRect;
   final double aspectRatio;
   final bool invertInDarkMode;
   final String? caption;
@@ -303,7 +312,8 @@ final class HybridFigureBlock extends SemanticBlock {
   const HybridFigureBlock({
     required this.id,
     required this.kind,
-    required this.assetPath,
+    required this.sourcePage,
+    required this.cropRect,
     required this.aspectRatio,
     this.invertInDarkMode = false,
     this.caption,

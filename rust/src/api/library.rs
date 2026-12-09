@@ -1,3 +1,4 @@
+use crate::pipeline::compiler::read_chapter_json_zst;
 use crate::storage::catalog::{
     self, BookCatalogItem, StoredHighlight, StoredReadingAnchor,
 };
@@ -88,6 +89,11 @@ pub fn search_library_fts(
     limit: u32,
 ) -> Result<Vec<FtsSearchHit>> {
     get_library_db()?.search_fts(book_id.as_deref(), &raw_query, limit as usize)
+}
+
+#[frb]
+pub fn read_chapter_json(book_dir: String, chapter_index: u32) -> Result<String> {
+    read_chapter_json_zst(Path::new(&book_dir), chapter_index)
 }
 
 #[frb]

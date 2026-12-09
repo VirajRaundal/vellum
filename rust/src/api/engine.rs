@@ -11,15 +11,14 @@ use crate::pipeline::triage::{classify_page, PageTriage};
 use crate::storage::catalog::{
     find_live_book_by_sha256, record_reflow_recompile, upsert_imported_book, ImportBookInput,
 };
-use crate::storage::geometry::{load_raw_geometry, save_raw_geometry, CachedBookGeometry};
+use crate::storage::geometry::CachedBookGeometry;
 use anyhow::{Context, Result};
 use flutter_rust_bridge::frb;
 use image::codecs::jpeg::JpegEncoder;
-use image::ImageFormat;
 use pdfium_render::prelude::*;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -117,7 +116,7 @@ pub fn import_pdf_book(
         }
     }
 
-    let has_cover = render_cover_webp_from_doc(&document, &book_dir.join("cover.webp")).is_ok();
+    let has_cover = render_cover_jpg_from_doc(&document, &book_dir.join("cover.jpg")).is_ok();
 
     let _ = sink.add(ImportProgress {
         stage: "extracting".to_string(),
@@ -173,7 +172,6 @@ pub fn import_pdf_book(
         outline,
         pages,
     };
-    save_raw_geometry(&book_dir, &geom)?;
 
     let _ = sink.add(ImportProgress {
         stage: "compiling".to_string(),
@@ -207,12 +205,13 @@ pub fn import_pdf_book(
                 total_source_pages: total_pages,
                 total_chapters: compiled.chapters.len() as u32,
                 total_words: compiled.manifest.total_words,
-                cover_rel_path: has_cover.then(|| "cover.webp".to_string()),
+                cover_rel_path: has_cover.then(|| "cover.jpg".to_string()),
                 source_pdf_archived: true,
                 reflow_config_json: serde_json::to_string(&config)?,
             },
         )?;
         vellum_db.replace_book_fts_index(&book_id, &compiled.chapters)?;
+        vellum_db.checkpoint_wal()?;
     }
 
     let _ = sink.add(ImportProgress {
@@ -233,34 +232,90 @@ pub fn recompile_book_reflow(
     reflow_config_json: String,
 ) -> Result<u32> {
     let book_dir = Path::new(&books_root_dir).join(&book_id);
-    let geom = load_raw_geometry(&book_dir)?;
+    let source_pdf = book_dir.join("source.pdf");
+    anyhow::ensure!(
+        source_pdf.exists(),
+        "Cannot recompile reflow: missing {}",
+        source_pdf.display()
+    );
+    let mut geom = extract_cached_geometry_from_pdf(&source_pdf, "Untitled")?;
+    apply_saved_ocr_overlay(&book_dir, &mut geom)?;
+
     let config: ReflowConfig =
         serde_json::from_str(&reflow_config_json).context("Invalid ReflowConfig JSON")?;
-    let source_pdf = book_dir.join("source.pdf");
-    let source_opt = source_pdf.exists().then_some(source_pdf.as_path());
     let db = try_get_library_db();
 
     let compiled = compile_geometry_to_bundle(
         db,
         &book_id,
         &book_dir,
-        source_opt,
+        Some(&source_pdf),
         &geom,
         &config,
         true,
     )?;
 
     if let Some(vellum_db) = db {
-        record_reflow_recompile(
+        let rev = record_reflow_recompile(
             vellum_db,
             &book_id,
             compiled.chapters.len() as u32,
             compiled.manifest.total_words,
             &reflow_config_json,
-        )
+        )?;
+        vellum_db.checkpoint_wal()?;
+        Ok(rev)
     } else {
         Ok(1)
     }
+}
+
+#[frb]
+pub fn render_pdf_region_jpeg(
+    pdf_path: String,
+    page_index: u32,
+    crop_x0: f32,
+    crop_y0: f32,
+    crop_x1: f32,
+    crop_y1: f32,
+    target_width_px: u32,
+    jpeg_quality: u8,
+    out_jpeg_path: String,
+) -> Result<()> {
+    let pdfium = get_pdfium()?;
+    let doc = pdfium.load_pdf_from_file(&pdf_path, None)?;
+    let page = doc.pages().get(page_index as PdfPageIndex)?;
+    let x0 = crop_x0.clamp(0.0, 1.0);
+    let y0 = crop_y0.clamp(0.0, 1.0);
+    let x1 = crop_x1.clamp(x0 + 0.005, 1.0);
+    let y1 = crop_y1.clamp(y0 + 0.005, 1.0);
+
+    let full_w = ((target_width_px.max(64) as f32) / (x1 - x0)).clamp(64.0, 3200.0) as i32;
+    let cfg = PdfRenderConfig::new().set_target_width(full_w);
+    let rgb = page.render_with_config(&cfg)?.as_image()?.to_rgb8();
+    let (img_w, img_h) = rgb.dimensions();
+
+    let px0 = (x0 * img_w as f32).floor().max(0.0) as u32;
+    let py0 = (y0 * img_h as f32).floor().max(0.0) as u32;
+    let px1 = (x1 * img_w as f32).ceil().min(img_w as f32) as u32;
+    let py1 = (y1 * img_h as f32).ceil().min(img_h as f32) as u32;
+    let cw = px1.saturating_sub(px0).max(1);
+    let ch = py1.saturating_sub(py0).max(1);
+    let cropped = image::imageops::crop_imm(&rgb, px0, py0, cw, ch).to_image();
+
+    let out_path = Path::new(&out_jpeg_path);
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path = out_path.with_extension("jpg.tmp");
+    {
+        let mut writer = BufWriter::new(File::create(&tmp_path)?);
+        let encoder = JpegEncoder::new_with_quality(&mut writer, jpeg_quality.clamp(30, 95));
+        cropped.write_with_encoder(encoder)?;
+        writer.flush()?;
+    }
+    fs::rename(&tmp_path, out_path)?;
+    Ok(())
 }
 
 #[frb]
@@ -313,19 +368,31 @@ pub fn commit_ocr_batch_and_recompile(
     trigger_incremental_compile: bool,
 ) -> Result<u32> {
     let book_dir = Path::new(&books_root_dir).join(&book_id);
-    let mut geom = load_raw_geometry(&book_dir)?;
+    let source_pdf = book_dir.join("source.pdf");
+    anyhow::ensure!(
+        source_pdf.exists(),
+        "Cannot commit OCR batch: missing {}",
+        source_pdf.display()
+    );
 
+    let mut overlay = load_saved_ocr_overlay(&book_dir).unwrap_or_default();
     for item in batch {
         let idx = item.page_index as usize;
         let synth = synthesize_raw_page_from_ocr(item);
-        if idx < geom.pages.len() {
-            geom.pages[idx] = synth;
-        }
+        overlay.insert(idx as u32, synth);
     }
-    save_raw_geometry(&book_dir, &geom)?;
+    save_ocr_overlay(&book_dir, &overlay)?;
 
     if !trigger_incremental_compile {
         return Ok(0);
+    }
+
+    let mut geom = extract_cached_geometry_from_pdf(&source_pdf, "Untitled")?;
+    for (page_idx, synth) in overlay {
+        let idx = page_idx as usize;
+        if idx < geom.pages.len() {
+            geom.pages[idx] = synth;
+        }
     }
 
     let manifest_path = book_dir.join("manifest.json");
@@ -337,30 +404,130 @@ pub fn commit_ocr_batch_and_recompile(
         ReflowConfig::default()
     };
 
-    let source_pdf = book_dir.join("source.pdf");
-    let source_opt = source_pdf.exists().then_some(source_pdf.as_path());
     let db = try_get_library_db();
     let compiled = compile_geometry_to_bundle(
         db,
         &book_id,
         &book_dir,
-        source_opt,
+        Some(&source_pdf),
         &geom,
         &config,
         true,
     )?;
 
     if let Some(vellum_db) = db {
-        record_reflow_recompile(
+        let rev = record_reflow_recompile(
             vellum_db,
             &book_id,
             compiled.chapters.len() as u32,
             compiled.manifest.total_words,
             &serde_json::to_string(&config)?,
-        )
+        )?;
+        vellum_db.checkpoint_wal()?;
+        Ok(rev)
     } else {
         Ok(1)
     }
+}
+
+fn extract_cached_geometry_from_pdf(
+    pdf_path: &Path,
+    title_fallback: &str,
+) -> Result<CachedBookGeometry> {
+    let pdf_str = pdf_path
+        .to_str()
+        .context("Invalid UTF-8 in PDF path")?;
+    let pdfium = get_pdfium()?;
+    let document = pdfium
+        .load_pdf_from_file(pdf_str, None)
+        .with_context(|| format!("PDFium failed opening {}", pdf_path.display()))?;
+    let total_pages = document.pages().len() as u32;
+    let title = document
+        .metadata()
+        .get(PdfDocumentMetadataTagType::Title)
+        .map(|t| t.value().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| title_fallback.to_string());
+    let author = document
+        .metadata()
+        .get(PdfDocumentMetadataTagType::Author)
+        .map(|t| t.value().trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut outline = Vec::new();
+    for bm in document.bookmarks().iter() {
+        let bm_title = bm.title().unwrap_or_default().trim().to_string();
+        if bm_title.is_empty() {
+            continue;
+        }
+        if let Some(dest) = bm.destination() {
+            if let Ok(page_idx) = dest.page_index() {
+                outline.push(OutlineEntry {
+                    title: bm_title,
+                    level: 1,
+                    page_index: page_idx as u32,
+                    dest_y_norm: None,
+                });
+            }
+        }
+    }
+
+    let mut pages = Vec::with_capacity(total_pages as usize);
+    let mut blank_cache = ImageBlankCache::new();
+    for p in 0..total_pages {
+        pages.push(extract_raw_page_from_document(
+            &document,
+            p,
+            Some(&mut blank_cache),
+        )?);
+    }
+
+    Ok(CachedBookGeometry {
+        schema_version: 1,
+        total_source_pages: total_pages,
+        title,
+        author,
+        language: "en".to_string(),
+        outline,
+        pages,
+    })
+}
+
+fn load_saved_ocr_overlay(
+    book_dir: &Path,
+) -> Option<std::collections::HashMap<u32, crate::model::RawPage>> {
+    let path = book_dir.join("ocr_overlay.json.zst");
+    let compressed = fs::read(path).ok()?;
+    let raw = zstd::decode_all(compressed.as_slice()).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+fn save_ocr_overlay(
+    book_dir: &Path,
+    overlay: &std::collections::HashMap<u32, crate::model::RawPage>,
+) -> Result<()> {
+    if overlay.is_empty() {
+        return Ok(());
+    }
+    let json = serde_json::to_vec(overlay)?;
+    let compressed = zstd::encode_all(json.as_slice(), 6)?;
+    let path = book_dir.join("ocr_overlay.json.zst");
+    let tmp = book_dir.join("ocr_overlay.json.zst.tmp");
+    fs::write(&tmp, &compressed)?;
+    fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+fn apply_saved_ocr_overlay(book_dir: &Path, geom: &mut CachedBookGeometry) -> Result<()> {
+    if let Some(overlay) = load_saved_ocr_overlay(book_dir) {
+        for (page_idx, synth) in overlay {
+            let idx = page_idx as usize;
+            if idx < geom.pages.len() {
+                geom.pages[idx] = synth;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn sha256_streaming_64kb(path: &Path) -> Result<String> {
@@ -383,10 +550,13 @@ fn sha256_streaming_64kb(path: &Path) -> Result<String> {
     Ok(hex)
 }
 
-fn render_cover_webp_from_doc(doc: &PdfDocument, out_path: &Path) -> Result<()> {
+fn render_cover_jpg_from_doc(doc: &PdfDocument, out_path: &Path) -> Result<()> {
     let page0 = doc.pages().get(0)?;
-    let cfg = PdfRenderConfig::new().set_target_width(600);
-    let img = page0.render_with_config(&cfg)?.as_image()?;
-    img.save_with_format(out_path, ImageFormat::WebP)?;
+    let cfg = PdfRenderConfig::new().set_target_width(300);
+    let rgb = page0.render_with_config(&cfg)?.as_image()?.to_rgb8();
+    let mut writer = BufWriter::new(File::create(out_path)?);
+    let encoder = JpegEncoder::new_with_quality(&mut writer, 75);
+    rgb.write_with_encoder(encoder)?;
+    writer.flush()?;
     Ok(())
 }

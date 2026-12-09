@@ -166,7 +166,7 @@ pub fn compile_chapters_and_manifest(
             title: slice.title.clone(),
             word_count: ch_words,
             start_source_page,
-            file_name: format!("chapters/ch_{:04}.json", chapter_index + 1),
+            file_name: format!("chapters/ch_{:04}.json.zst", chapter_index + 1),
         });
         chapters.push(ChapterDoc {
             chapter_index,

@@ -98,10 +98,15 @@ class OcrCoordinator {
   }) async {
     final results = <OcrPageInput>[];
 
+    final scratchDir = Directory(p.join(tmpDirPath, 'ocr_scratch'));
+    if (!scratchDir.existsSync()) {
+      await scratchDir.create(recursive: true);
+    }
+
     for (final pageIndex in pages) {
       final scratchPath = p.join(
-        tmpDirPath,
-        'vellum_ocr_${bookId}_$pageIndex.jpg',
+        scratchDir.path,
+        'p_$pageIndex.jpg',
       );
       try {
         await rust_engine.renderOcrScratchJpeg(

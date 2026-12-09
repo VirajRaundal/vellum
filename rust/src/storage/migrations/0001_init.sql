@@ -98,10 +98,19 @@ CREATE TABLE sync_oplog (
 
 CREATE INDEX idx_oplog_entity ON sync_oplog(entity_type, entity_id);
 
+DROP TABLE IF EXISTS blocks_fts;
+DROP TABLE IF EXISTS block_fts_meta;
+CREATE TABLE block_fts_meta (
+    doc_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    book_id       TEXT NOT NULL,
+    chapter_index INTEGER NOT NULL,
+    block_id      INTEGER NOT NULL
+);
+CREATE INDEX idx_block_fts_meta_book ON block_fts_meta(book_id);
+
 CREATE VIRTUAL TABLE blocks_fts USING fts5(
-    book_id UNINDEXED,
-    chapter_index UNINDEXED,
-    block_id UNINDEXED,
     content,
+    content='',
+    contentless_delete=1,
     tokenize = 'porter unicode61 remove_diacritics 2'
 );

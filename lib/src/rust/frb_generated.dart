@@ -77,7 +77,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => 38898572;
+  int get rustContentHash => -2023698047;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -144,6 +144,9 @@ abstract class RustLibApi extends BaseApi {
   Future<int> crateApiLibraryMergeCrdtOplog(
       {required List<OplogEntry> entries});
 
+  Future<String> crateApiLibraryReadChapterJson(
+      {required String bookDir, required int chapterIndex});
+
   Future<int> crateApiEngineRecompileBookReflow(
       {required String bookId,
       required String booksRootDir,
@@ -152,6 +155,17 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiEngineRenderOcrScratchJpeg(
       {required String pdfPath,
       required int pageIndex,
+      required String outJpegPath});
+
+  Future<void> crateApiEngineRenderPdfRegionJpeg(
+      {required String pdfPath,
+      required int pageIndex,
+      required double cropX0,
+      required double cropY0,
+      required double cropX1,
+      required double cropY1,
+      required int targetWidthPx,
+      required int jpegQuality,
       required String outJpegPath});
 
   Future<XRayFrame> crateApiEngineRenderXrayFrame(
@@ -644,6 +658,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<String> crateApiLibraryReadChapterJson(
+      {required String bookDir, required int chapterIndex}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(bookDir, serializer);
+        sse_encode_u_32(chapterIndex, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 17, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_String,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiLibraryReadChapterJsonConstMeta,
+      argValues: [bookDir, chapterIndex],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiLibraryReadChapterJsonConstMeta =>
+      const TaskConstMeta(
+        debugName: "read_chapter_json",
+        argNames: ["bookDir", "chapterIndex"],
+      );
+
+  @override
   Future<int> crateApiEngineRecompileBookReflow(
       {required String bookId,
       required String booksRootDir,
@@ -655,7 +696,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(booksRootDir, serializer);
         sse_encode_String(reflowConfigJson, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 17, port: port_);
+            funcId: 18, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_u_32,
@@ -685,7 +726,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_u_32(pageIndex, serializer);
         sse_encode_String(outJpegPath, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 18, port: port_);
+            funcId: 19, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_unit,
@@ -704,6 +745,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiEngineRenderPdfRegionJpeg(
+      {required String pdfPath,
+      required int pageIndex,
+      required double cropX0,
+      required double cropY0,
+      required double cropX1,
+      required double cropY1,
+      required int targetWidthPx,
+      required int jpegQuality,
+      required String outJpegPath}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(pdfPath, serializer);
+        sse_encode_u_32(pageIndex, serializer);
+        sse_encode_f_32(cropX0, serializer);
+        sse_encode_f_32(cropY0, serializer);
+        sse_encode_f_32(cropX1, serializer);
+        sse_encode_f_32(cropY1, serializer);
+        sse_encode_u_32(targetWidthPx, serializer);
+        sse_encode_u_8(jpegQuality, serializer);
+        sse_encode_String(outJpegPath, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 20, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiEngineRenderPdfRegionJpegConstMeta,
+      argValues: [
+        pdfPath,
+        pageIndex,
+        cropX0,
+        cropY0,
+        cropX1,
+        cropY1,
+        targetWidthPx,
+        jpegQuality,
+        outJpegPath
+      ],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiEngineRenderPdfRegionJpegConstMeta =>
+      const TaskConstMeta(
+        debugName: "render_pdf_region_jpeg",
+        argNames: [
+          "pdfPath",
+          "pageIndex",
+          "cropX0",
+          "cropY0",
+          "cropX1",
+          "cropY1",
+          "targetWidthPx",
+          "jpegQuality",
+          "outJpegPath"
+        ],
+      );
+
+  @override
   Future<XRayFrame> crateApiEngineRenderXrayFrame(
       {required String pdfPath,
       required int pageIndex,
@@ -715,7 +818,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_u_32(pageIndex, serializer);
         sse_encode_u_32(targetWidthPx, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 19, port: port_);
+            funcId: 21, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_x_ray_frame,
@@ -751,7 +854,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_f_64(progressRatio, serializer);
         sse_encode_opt_String(sourceAnchorJson, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 20, port: port_);
+            funcId: 22, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -793,7 +896,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(rawQuery, serializer);
         sse_encode_u_32(limit, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 21, port: port_);
+            funcId: 23, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_list_fts_search_hit,
@@ -819,7 +922,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_box_autoadd_upsert_annotation_input(input, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 22, port: port_);
+            funcId: 24, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,

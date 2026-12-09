@@ -245,7 +245,8 @@ pub enum SemanticBlock {
     HybridFigure {
         id: u32,
         kind: HybridKind,
-        asset_path: String,
+        source_page: u32,
+        crop_rect: NormRect,
         aspect_ratio: f32,
         invert_in_dark_mode: bool,
         caption: Option<String>,

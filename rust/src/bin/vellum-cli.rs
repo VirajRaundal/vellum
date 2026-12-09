@@ -233,8 +233,10 @@ fn main() -> Result<()> {
     for ch in &compiled.chapters {
         let ch_path = out_dir
             .join("chapters")
-            .join(format!("ch_{:04}.json", ch.chapter_index + 1));
-        fs::write(ch_path, serde_json::to_string_pretty(ch)?)?;
+            .join(format!("ch_{:04}.json.zst", ch.chapter_index + 1));
+        let json_bytes = serde_json::to_vec(ch)?;
+        let compressed = zstd::encode_all(json_bytes.as_slice(), 6)?;
+        fs::write(ch_path, compressed)?;
     }
     fs::write(
         out_dir.join("manifest.json"),

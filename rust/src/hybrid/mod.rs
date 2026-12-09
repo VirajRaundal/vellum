@@ -1,14 +1,8 @@
-use crate::backend::PdfBackend;
 use crate::model::{
     HybridKind, NormRect, RawHorizontalRule, RawPage, RawPathObj, RawTextSpan, WordDictionary,
 };
-use anyhow::Result;
-use image::{DynamicImage, ImageFormat, RgbaImage};
 use regex::Regex;
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::BufWriter;
-use std::path::Path;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,7 +17,7 @@ pub struct HybridRegion {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedHybridFigure {
     pub region: HybridRegion,
-    pub asset_path: String,
+    pub source_page: u32,
     pub aspect_ratio: f32,
 }
 
@@ -129,46 +123,35 @@ pub fn detect_hybrid_regions(page: &mut RawPage, dict: &dyn WordDictionary) -> V
 }
 
 pub fn extract_hybrid_regions_for_page(
-    backend: &dyn PdfBackend,
     page: &mut RawPage,
-    book_dir: &Path,
     dict: &dyn WordDictionary,
-) -> Result<Vec<ExtractedHybridFigure>> {
+) -> Vec<ExtractedHybridFigure> {
     let mut regions = detect_hybrid_regions(page, dict);
     if regions.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
-    let assets_dir = book_dir.join("assets");
-    fs::create_dir_all(&assets_dir)?;
-
+    let page_w = page.width_pt.max(1.0);
+    let page_h = page.height_pt.max(1.0);
     let mut extracted = Vec::with_capacity(regions.len());
-    for (idx, mut region) in regions.drain(..).enumerate() {
-        let rendered = backend.render_page_region(page.page_index, Some(region.rect), 240)?;
-        let (trimmed, w, h, found_foreground) =
-            trim_white_borders(&rendered.bytes, rendered.width, rendered.height, 8);
-        if !found_foreground {
-            continue;
-        }
-        region.invert_in_dark_mode = should_invert_in_dark_mode(&trimmed, w, h, region.kind);
-
-        let rel_path = format!("assets/fig_p{}_{idx}.webp", page.page_index);
-        let out_path = book_dir.join(&rel_path);
-        let rgba_img = RgbaImage::from_raw(w, h, trimmed)
-            .ok_or_else(|| anyhow::anyhow!("Invalid RGBA buffer dimensions {w}x{h}"))?;
-        let mut writer = BufWriter::new(File::create(&out_path)?);
-        DynamicImage::ImageRgba8(rgba_img).write_to(&mut writer, ImageFormat::WebP)?;
+    for mut region in regions.drain(..) {
+        region.invert_in_dark_mode =
+            matches!(region.kind, HybridKind::Equation | HybridKind::Table);
+        let box_w = (region.rect.width() * page_w).max(1.0);
+        let box_h = (region.rect.height() * page_h).max(1.0);
+        let aspect_ratio = (box_w / box_h).clamp(0.1, 10.0);
 
         extracted.push(ExtractedHybridFigure {
             region,
-            asset_path: rel_path,
-            aspect_ratio: w as f32 / h.max(1) as f32,
+            source_page: page.page_index,
+            aspect_ratio,
         });
     }
 
-    Ok(extracted)
+    extracted
 }
 
+#[cfg(test)]
 pub fn should_invert_in_dark_mode(rgba: &[u8], width: u32, height: u32, kind: HybridKind) -> bool {
     if matches!(kind, HybridKind::Equation) {
         return true;
@@ -896,6 +879,7 @@ fn mark_contained_paths(paths: &[&RawPathObj], container: NormRect, marked: &mut
     }
 }
 
+#[cfg(test)]
 fn trim_white_borders(rgba: &[u8], width: u32, height: u32, padding: u32) -> (Vec<u8>, u32, u32, bool) {
     if width == 0 || height == 0 || rgba.len() < (width * height * 4) as usize {
         return (rgba.to_vec(), width, height, false);
@@ -1109,35 +1093,15 @@ mod tests {
     }
 
     #[test]
-    fn crops_trims_and_encodes_webp_asset_at_240_dpi() -> Result<()> {
-        use crate::backend::RgbaBuffer;
-        use crate::model::OutlineEntry;
-
-        struct MockBackend;
-        impl PdfBackend for MockBackend {
-            fn page_count(&self) -> Result<u32> { Ok(1) }
-            fn extract_outline(&self) -> Result<Vec<OutlineEntry>> { Ok(Vec::new()) }
-            fn extract_page_geometry(&self, _: u32) -> Result<RawPage> { unreachable!() }
-            fn render_page_region(&self, _: u32, _: Option<NormRect>, dpi: u16) -> Result<RgbaBuffer> {
-                assert_eq!(dpi, 240);
-                // 64x64 white canvas with a 20x20 dark monochrome box in the center
-                let mut bytes = vec![255u8; 64 * 64 * 4];
-                for y in 22..42 {
-                    for x in 22..42 {
-                        let i = (y * 64 + x) * 4;
-                        bytes[i] = 10;
-                        bytes[i + 1] = 10;
-                        bytes[i + 2] = 10;
-                    }
-                }
-                Ok(RgbaBuffer { width: 64, height: 64, bytes })
-            }
-        }
-
-        let test_dir = std::env::temp_dir().join(format!("vellum_hybrid_test_{}", std::process::id()));
-        if test_dir.exists() {
-            fs::remove_dir_all(&test_dir)?;
-        }
+    fn extracts_lightweight_hybrid_figure_metadata_without_disk_writes() {
+        let (trimmed, w, h, found) = trim_white_borders(
+            &make_rgba(64, 64, [255, 255, 255, 255], Some((22, 42, [10, 10, 10, 255]))),
+            64,
+            64,
+            8,
+        );
+        assert!(found);
+        assert!(w > 0 && h > 0 && !trimmed.is_empty());
 
         let mut page = RawPage {
             page_index: 3,
@@ -1155,17 +1119,11 @@ mod tests {
             origin: PageOrigin::DigitalPdf,
         };
 
-        let out = extract_hybrid_regions_for_page(&MockBackend, &mut page, &test_dir, &test_dict())?;
+        let out = extract_hybrid_regions_for_page(&mut page, &test_dict());
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].asset_path, "assets/fig_p3_0.webp");
-        assert!(out[0].region.invert_in_dark_mode);
-        let webp_bytes = fs::read(test_dir.join(&out[0].asset_path))?;
-        assert_eq!(&webp_bytes[0..4], b"RIFF");
-        // Trimmed 20x20 + 8px padding on each side => 36x36 (aspect ratio 1.0)
-        assert!((out[0].aspect_ratio - 1.0).abs() < 0.01);
-
-        fs::remove_dir_all(&test_dir)?;
-        Ok(())
+        assert_eq!(out[0].source_page, 3);
+        assert!(!out[0].region.invert_in_dark_mode);
+        assert!(out[0].aspect_ratio > 1.0);
     }
 
     #[test]

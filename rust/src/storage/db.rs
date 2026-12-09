@@ -1,10 +1,12 @@
 use crate::model::ChapterDoc;
+use crate::pipeline::compiler::read_chapter_doc_zst;
 use crate::storage::fts::sanitize_fts5_query;
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -177,13 +179,21 @@ pub struct VellumDb {
     reader: Mutex<Connection>,
     clock: Mutex<HlcClock>,
     device_id: String,
+    db_dir: PathBuf,
 }
 
 impl VellumDb {
     pub fn open(db_path: &Path) -> Result<Self> {
+        let db_dir = db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         if let Some(parent) = db_path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("Failed creating DB parent {}", parent.display()))?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("Failed creating DB parent {}", parent.display()))?;
+            }
         }
 
         let mut writer = Connection::open(db_path)
@@ -205,7 +215,28 @@ impl VellumDb {
                 "INSERT INTO device_meta (id, device_id, last_hlc) VALUES (1, ?1, ?2)",
                 params![dev_id, init_hlc],
             )?;
-            tx.pragma_update(None, "user_version", 1)?;
+            tx.pragma_update(None, "user_version", 2)?;
+            tx.commit()?;
+        } else if user_version < 2 {
+            let tx = writer.transaction()?;
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS blocks_fts;
+                 DROP TABLE IF EXISTS block_fts_meta;
+                 CREATE TABLE block_fts_meta (
+                     doc_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                     book_id       TEXT NOT NULL,
+                     chapter_index INTEGER NOT NULL,
+                     block_id      INTEGER NOT NULL
+                 );
+                 CREATE INDEX idx_block_fts_meta_book ON block_fts_meta(book_id);
+                 CREATE VIRTUAL TABLE blocks_fts USING fts5(
+                     content,
+                     content='',
+                     contentless_delete=1,
+                     tokenize = 'porter unicode61 remove_diacritics 2'
+                 );",
+            )?;
+            tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
 
@@ -231,6 +262,14 @@ impl VellumDb {
             reader: Mutex::new(reader),
             clock: Mutex::new(clock),
             device_id,
+            db_dir,
+        })
+    }
+
+    pub fn checkpoint_wal(&self) -> Result<()> {
+        self.with_writer(|conn| {
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Ok(())
         })
     }
 
@@ -315,22 +354,36 @@ impl VellumDb {
     pub fn replace_book_fts_index(&self, book_id: &str, chapters: &[ChapterDoc]) -> Result<()> {
         self.with_writer(|conn| {
             let tx = conn.transaction()?;
-            tx.execute("DELETE FROM blocks_fts WHERE book_id = ?1", params![book_id])?;
+            tx.execute(
+                "DELETE FROM blocks_fts
+                 WHERE rowid IN (SELECT doc_id FROM block_fts_meta WHERE book_id = ?1)",
+                params![book_id],
+            )?;
+            tx.execute(
+                "DELETE FROM block_fts_meta WHERE book_id = ?1",
+                params![book_id],
+            )?;
             {
-                let mut ins = tx.prepare(
-                    "INSERT INTO blocks_fts (book_id, chapter_index, block_id, content)
-                     VALUES (?1, ?2, ?3, ?4)",
+                let mut ins_meta = tx.prepare(
+                    "INSERT INTO block_fts_meta (book_id, chapter_index, block_id)
+                     VALUES (?1, ?2, ?3)",
+                )?;
+                let mut ins_fts = tx.prepare(
+                    "INSERT INTO blocks_fts (rowid, content) VALUES (?1, ?2)",
                 )?;
                 for ch in chapters {
                     for blk in &ch.blocks {
                         let txt = blk.text().trim();
                         if !txt.is_empty() {
-                            ins.execute(params![book_id, ch.chapter_index, blk.id(), txt])?;
+                            ins_meta.execute(params![book_id, ch.chapter_index, blk.id()])?;
+                            let rowid = tx.last_insert_rowid();
+                            ins_fts.execute(params![rowid, txt])?;
                         }
                     }
                 }
             }
             tx.commit()?;
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
             Ok(())
         })
     }
@@ -413,37 +466,67 @@ impl VellumDb {
             return Ok(Vec::new());
         };
         let lim = limit.max(1) as i64;
-        self.with_reader(|conn| {
-            let mut hits = Vec::new();
+        let raw_matches: Vec<(String, u32, u32)> = self.with_reader(|conn| {
+            let mut rows_out = Vec::new();
             if let Some(bid) = book_id {
                 let mut stmt = conn.prepare(
-                    "SELECT book_id, chapter_index, block_id,
-                            snippet(blocks_fts, 3, char(1), char(2), '…', 20)
+                    "SELECT m.book_id, m.chapter_index, m.block_id
                      FROM blocks_fts
-                     WHERE blocks_fts MATCH ?1 AND book_id = ?2
+                     JOIN block_fts_meta m ON m.doc_id = blocks_fts.rowid
+                     WHERE blocks_fts MATCH ?1 AND m.book_id = ?2
                      ORDER BY bm25(blocks_fts)
                      LIMIT ?3",
                 )?;
-                let rows = stmt.query_map(params![sanitized, bid, lim], map_fts_row)?;
+                let rows = stmt.query_map(params![sanitized, bid, lim], map_fts_meta_row)?;
                 for r in rows {
-                    hits.push(r?);
+                    rows_out.push(r?);
                 }
             } else {
                 let mut stmt = conn.prepare(
-                    "SELECT book_id, chapter_index, block_id,
-                            snippet(blocks_fts, 3, char(1), char(2), '…', 20)
+                    "SELECT m.book_id, m.chapter_index, m.block_id
                      FROM blocks_fts
+                     JOIN block_fts_meta m ON m.doc_id = blocks_fts.rowid
                      WHERE blocks_fts MATCH ?1
                      ORDER BY bm25(blocks_fts)
                      LIMIT ?2",
                 )?;
-                let rows = stmt.query_map(params![sanitized, lim], map_fts_row)?;
+                let rows = stmt.query_map(params![sanitized, lim], map_fts_meta_row)?;
                 for r in rows {
-                    hits.push(r?);
+                    rows_out.push(r?);
                 }
             }
-            Ok(hits)
-        })
+            Ok(rows_out)
+        })?;
+
+        let mut chapter_cache: HashMap<(String, u32), ChapterDoc> = HashMap::new();
+        let mut hits = Vec::with_capacity(raw_matches.len());
+
+        for (hit_book_id, ch_idx, blk_id) in raw_matches {
+            if !chapter_cache.contains_key(&(hit_book_id.clone(), ch_idx)) {
+                let primary_dir = self.db_dir.join("books").join(&hit_book_id);
+                let alt_dir = self.db_dir.join(&hit_book_id);
+                let doc = read_chapter_doc_zst(&primary_dir, ch_idx)
+                    .or_else(|_| read_chapter_doc_zst(&alt_dir, ch_idx));
+                if let Ok(loaded) = doc {
+                    chapter_cache.insert((hit_book_id.clone(), ch_idx), loaded);
+                }
+            }
+
+            let snippet = chapter_cache
+                .get(&(hit_book_id.clone(), ch_idx))
+                .and_then(|doc| doc.blocks.iter().find(|b| b.id() == blk_id))
+                .map(|blk| build_fts_snippet(blk.text(), raw_query))
+                .unwrap_or_else(|| format!("Chapter {} match", ch_idx + 1));
+
+            hits.push(FtsSearchHit {
+                book_id: hit_book_id,
+                chapter_index: ch_idx,
+                block_id: blk_id,
+                snippet,
+            });
+        }
+
+        Ok(hits)
     }
 
     pub fn upsert_annotation(&self, input: &UpsertAnnotationInput) -> Result<String> {
@@ -614,13 +697,88 @@ impl VellumDb {
     }
 }
 
-fn map_fts_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FtsSearchHit> {
-    Ok(FtsSearchHit {
-        book_id: r.get(0)?,
-        chapter_index: r.get(1)?,
-        block_id: r.get(2)?,
-        snippet: r.get(3)?,
-    })
+fn map_fts_meta_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, u32, u32)> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+}
+
+fn build_fts_snippet(text: &str, raw_query: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let tokens: Vec<String> = raw_query
+        .split_whitespace()
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_alphanumeric() || *c == '\'' || *c == '_')
+                .collect::<String>()
+                .to_lowercase()
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let lower = trimmed.to_lowercase();
+    let mut best_match: Option<(usize, usize)> = None;
+    for tok in &tokens {
+        if let Some(byte_idx) = lower.find(tok.as_str()) {
+            // Map byte offset safely on char boundary
+            if trimmed.is_char_boundary(byte_idx) && trimmed.is_char_boundary(byte_idx + tok.len())
+            {
+                best_match = Some((byte_idx, byte_idx + tok.len()));
+                break;
+            }
+        }
+    }
+
+    let chars: Vec<(usize, char)> = trimmed.char_indices().collect();
+    let total_chars = chars.len();
+    let max_window = 140usize;
+
+    let (win_start_char, win_end_char, highlight_range) = if let Some((b_start, b_end)) = best_match
+    {
+        let c_start = chars
+            .iter()
+            .position(|(b, _)| *b >= b_start)
+            .unwrap_or(0);
+        let half = max_window / 2;
+        let ws = c_start.saturating_sub(half);
+        let we = (ws + max_window).min(total_chars);
+        (ws, we, Some((b_start, b_end)))
+    } else {
+        (0, total_chars.min(max_window), None)
+    };
+
+    let b_win_start = chars.get(win_start_char).map(|(b, _)| *b).unwrap_or(0);
+    let b_win_end = if win_end_char < total_chars {
+        chars[win_end_char].0
+    } else {
+        trimmed.len()
+    };
+
+    let mut out = String::with_capacity(max_window + 16);
+    if win_start_char > 0 {
+        out.push('…');
+    }
+
+    if let Some((hs, he)) = highlight_range {
+        if hs >= b_win_start && he <= b_win_end {
+            out.push_str(&trimmed[b_win_start..hs]);
+            out.push('\x01');
+            out.push_str(&trimmed[hs..he]);
+            out.push('\x02');
+            out.push_str(&trimmed[he..b_win_end]);
+        } else {
+            out.push_str(&trimmed[b_win_start..b_win_end]);
+        }
+    } else {
+        out.push_str(&trimmed[b_win_start..b_win_end]);
+    }
+
+    if win_end_char < total_chars {
+        out.push('…');
+    }
+    out
 }
 
 #[derive(Deserialize)]
@@ -858,8 +1016,12 @@ mod tests {
 
     #[test]
     fn wal_concurrent_reads_and_hostile_fts5_queries() -> Result<()> {
-        let db_path = temp_db_path("wal_fts");
-        cleanup_db(&db_path);
+        let test_dir = std::env::temp_dir().join(format!("vellum_wal_fts_dir_{}", std::process::id()));
+        if test_dir.exists() {
+            fs::remove_dir_all(&test_dir)?;
+        }
+        fs::create_dir_all(&test_dir)?;
+        let db_path = test_dir.join("vellum.db");
         let db = Arc::new(VellumDb::open(&db_path)?);
         seed_book(&db, "book-1")?;
 
@@ -880,6 +1042,17 @@ mod tests {
             }],
             footnotes: Default::default(),
         }];
+        let ch_dir = db_path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("books")
+            .join("book-1")
+            .join("chapters");
+        fs::create_dir_all(&ch_dir)?;
+        let compressed_ch =
+            zstd::encode_all(serde_json::to_vec(&chapters[0])?.as_slice(), 6)?;
+        fs::write(ch_dir.join("ch_0001.json.zst"), compressed_ch)?;
+
         db.replace_book_fts_index("book-1", &chapters)?;
 
         // Concurrent WAL read + write across threads
@@ -888,7 +1061,11 @@ mod tests {
             for _ in 0..20 {
                 let hits = db_r.search_fts(Some("book-1"), "O'Reilly", 5)?;
                 assert_eq!(hits.len(), 1);
-                assert!(hits[0].snippet.contains('\x01'));
+                assert!(
+                    hits[0].snippet.contains('\x01'),
+                    "expected \\x01 in snippet: {:?}",
+                    hits[0].snippet
+                );
                 assert!(hits[0].snippet.contains('\x02'));
             }
             Ok(())
@@ -917,7 +1094,7 @@ mod tests {
         assert!(db.search_fts(None, "\"unclosed", 5).is_ok());
         assert!(db.search_fts(None, "*** () \"\"", 5)?.is_empty());
 
-        cleanup_db(&db_path);
+        let _ = fs::remove_dir_all(&test_dir);
         Ok(())
     }
 

@@ -208,7 +208,8 @@ void main() {
       const fig = HybridFigureBlock(
         id: 2,
         kind: HybridKindDto.figure,
-        assetPath: 'figures/fig1.webp',
+        sourcePage: 0,
+        cropRect: NormRectDto(x0: 0.1, y0: 0.2, x1: 0.9, y1: 0.5),
         aspectRatio: 1.5,
       );
       final p1H = _measureBlockHeight(p1, settings, viewportWidth);

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -15,6 +14,7 @@ import 'package:vellum/src/features/reader/selection/selection_toolbar.dart';
 import 'package:vellum/src/features/reader/selection/text_selection_overlay.dart';
 import 'package:vellum/src/features/reader/state/reader_controller.dart';
 import 'package:vellum/src/features/reader/widgets/offline_dictionary_sheet.dart';
+import 'package:vellum/src/features/reader/widgets/on_demand_figure_card.dart';
 import 'package:vellum/src/features/reader/widgets/reader_gesture_layer.dart';
 import 'package:vellum/src/features/reader/widgets/typography_sheet.dart';
 import 'package:vellum/src/features/reader/widgets/vellum_page_painter.dart';
@@ -592,6 +592,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                         return RepaintBoundary(
                           child: _VellumRenderedPage(
                             pageRef: pageRef,
+                            bookId: state.manifest.bookId,
                             bookDir: state.bookDir,
                             painterPool: controller.painterPool,
                             palette: palette,
@@ -813,6 +814,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
 
 class _VellumRenderedPage extends StatelessWidget {
   final VirtualPageRef pageRef;
+  final String bookId;
   final String bookDir;
   final TextPainterPool painterPool;
   final VellumThemePalette palette;
@@ -820,18 +822,12 @@ class _VellumRenderedPage extends StatelessWidget {
 
   const _VellumRenderedPage({
     required this.pageRef,
+    required this.bookId,
     required this.bookDir,
     required this.painterPool,
     required this.palette,
     required this.viewportWidth,
   });
-
-  static const ColorFilter _darkInvertFilter = ColorFilter.matrix(<double>[
-    -1, 0, 0, 0, 255, //
-    0, -1, 0, 0, 255, //
-    0, 0, -1, 0, 255, //
-    0, 0, 0, 1, 0, //
-  ]);
 
   @override
   Widget build(BuildContext context) {
@@ -867,39 +863,12 @@ class _VellumRenderedPage extends StatelessWidget {
 
   Widget _buildVisualWidget(SemanticBlock block) {
     switch (block) {
-      case HybridFigureBlock(
-          :final assetPath,
-          :final invertInDarkMode,
-          :final caption,
-        ):
-        final file = File(p.join(bookDir, assetPath));
-        Widget img = file.existsSync()
-            ? Image.file(file, fit: BoxFit.contain)
-            : Center(
-                child: Icon(
-                  Icons.image_outlined,
-                  color: palette.mutedForeground,
-                ),
-              );
-        if (palette.isDark && invertInDarkMode) {
-          img = ColorFiltered(colorFilter: _darkInvertFilter, child: img);
-        }
-        if (caption == null || caption.trim().isEmpty) return img;
-        return Column(
-          children: [
-            Expanded(child: img),
-            const SizedBox(height: 4),
-            Text(
-              caption,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: palette.mutedForeground,
-                fontSize: 12,
-              ),
-            ),
-          ],
+      case HybridFigureBlock():
+        return OnDemandFigureCard(
+          bookId: bookId,
+          pdfPath: p.join(bookDir, 'source.pdf'),
+          block: block,
+          palette: palette,
         );
 
       case SceneBreakBlock(:final glyph):

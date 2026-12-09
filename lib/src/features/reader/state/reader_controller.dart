@@ -913,14 +913,10 @@ class ReaderController
     EdgeInsets contentInsets = const EdgeInsets.fromLTRB(0, 64, 0, 88),
     required int generation,
   }) async {
-    final relPath = chapterIndex < manifest.chapters.length
-        ? manifest.chapters[chapterIndex].fileName
-        : 'chapters/ch_${(chapterIndex + 1).toString().padLeft(4, '0')}.json';
-    final chapterPath =
-        relPath.startsWith('chapters/') || relPath.startsWith('chapters\\')
-            ? p.join(bookDir, relPath)
-            : p.join(bookDir, 'chapters', relPath);
-    final rawJson = await File(chapterPath).readAsString();
+    final rawJson = await rust_lib.readChapterJson(
+      bookDir: bookDir,
+      chapterIndex: chapterIndex,
+    );
     final chapter = await _decodeChapterInIsolate(rawJson);
     final raw = await _loadRawAnnotations(bookId, chapterIndex);
     final highlights = _expandHighlights(

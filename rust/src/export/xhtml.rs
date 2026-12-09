@@ -179,12 +179,13 @@ pub fn render_chapter_xhtml(
             }
             SemanticBlock::HybridFigure {
                 id,
-                asset_path,
+                source_page,
                 invert_in_dark_mode,
                 caption,
                 ..
             } => {
-                if let Some(href) = asset_href_map.get(asset_path) {
+                let key = format!("fig_{id}_p{source_page}");
+                if let Some(href) = asset_href_map.get(&key) {
                     let cls = if *invert_in_dark_mode {
                         "figure diagram"
                     } else {
@@ -202,6 +203,12 @@ pub fn render_chapter_xhtml(
                         let _ = writeln!(html, "    <figcaption>{}</figcaption>", escape_xml(cap));
                     }
                     html.push_str("  </figure>\n");
+                } else if let Some(cap) = caption {
+                    let _ = writeln!(
+                        html,
+                        "  <figure id=\"blk_{id}\" class=\"figure\"><figcaption>{}</figcaption></figure>",
+                        escape_xml(cap)
+                    );
                 }
             }
             SemanticBlock::SceneBreak { id, glyph } => {

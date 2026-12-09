@@ -3,7 +3,8 @@ use crate::backend::pdfium_extract::extract_raw_page_from_pdfium;
 use crate::backend::{PdfBackend, RgbaBuffer};
 use crate::hybrid::{extract_hybrid_regions_for_page, ExtractedHybridFigure};
 use crate::model::{
-    NormRect, OutlineEntry, RawPage, ReflowConfig, SemanticBlock, SourceAnchor, WordDictionary,
+    ChapterDoc, NormRect, OutlineEntry, RawPage, ReflowConfig, SemanticBlock, SourceAnchor,
+    WordDictionary,
 };
 use crate::pipeline::chapters::{
     compile_chapters_and_manifest, AnnotatedBlock, BlockLayoutMeta, BookMetadataInput,
@@ -165,18 +166,16 @@ pub fn compile_geometry_to_bundle(
         ..Stage0Config::default()
     };
 
-    let backend = source_pdf_path.map(|p| PdfiumDocBackend::new(p.to_path_buf()));
     let mut page_lines: Vec<PageLines> = Vec::with_capacity(geom.pages.len());
     let mut page_figures: Vec<(u32, f32, ExtractedHybridFigure)> = Vec::new();
+    let _ = (source_pdf_path, book_dir);
 
     for raw in &geom.pages {
         let mut page = raw.clone();
         if config.extract_hybrid_figures {
-            if let Some(ref be) = backend {
-                let figs = extract_hybrid_regions_for_page(be, &mut page, book_dir, dict)?;
-                for fig in figs {
-                    page_figures.push((page.page_index, fig.region.rect.y0, fig));
-                }
+            let figs = extract_hybrid_regions_for_page(&mut page, dict);
+            for fig in figs {
+                page_figures.push((page.page_index, fig.region.rect.y0, fig));
             }
         }
         page_lines.push(process_raw_page(page, &stage0_cfg));
@@ -253,7 +252,8 @@ fn interleave_hybrid_figures(
             SemanticBlock::HybridFigure {
                 id: 0,
                 kind: fig.region.kind,
-                asset_path: fig.asset_path,
+                source_page: fig.source_page,
+                crop_rect: fig.region.rect,
                 aspect_ratio: fig.aspect_ratio,
                 invert_in_dark_mode: fig.region.invert_in_dark_mode,
                 caption: fig.region.caption_text,
@@ -328,9 +328,42 @@ fn annotate_blocks(
         .collect()
 }
 
-/// Writes chapters atomically into `chapters_tmp` -> `chapters`, writing `manifest.json` strictly last.
+/// Reads a zstd-compressed canonical chapter JSON string (falling back to `.json`).
+pub fn read_chapter_json_zst(book_dir: &Path, chapter_index: u32) -> Result<String> {
+    let chapters_dir = book_dir.join("chapters");
+    let zst_path = chapters_dir.join(format!("ch_{:04}.json.zst", chapter_index + 1));
+    if zst_path.exists() {
+        let compressed = fs::read(&zst_path)
+            .with_context(|| format!("Failed reading compressed chapter {}", zst_path.display()))?;
+        let raw = zstd::decode_all(compressed.as_slice())
+            .with_context(|| format!("Failed decoding zstd chapter {}", zst_path.display()))?;
+        return String::from_utf8(raw).context("Invalid UTF-8 in decompressed chapter JSON");
+    }
+
+    let legacy_path = chapters_dir.join(format!("ch_{:04}.json", chapter_index + 1));
+    fs::read_to_string(&legacy_path)
+        .with_context(|| format!("Missing chapter file {}", zst_path.display()))
+}
+
+pub fn read_chapter_doc_zst(book_dir: &Path, chapter_index: u32) -> Result<ChapterDoc> {
+    let raw = read_chapter_json_zst(book_dir, chapter_index)?;
+    serde_json::from_str::<ChapterDoc>(&raw).context("Failed parsing ChapterDoc JSON")
+}
+
+/// Writes zstd-compressed chapters atomically into `chapters_tmp` -> `chapters`,
+/// removes any legacy `raw_geometry.rkyv` or pre-rasterized `assets/` directory,
+/// and writes `manifest.json` strictly last.
 fn write_bundle_atomically(book_dir: &Path, compiled: &CompiledBook) -> Result<()> {
     fs::create_dir_all(book_dir)?;
+    let stale_geom = book_dir.join("raw_geometry.rkyv");
+    if stale_geom.exists() {
+        let _ = fs::remove_file(&stale_geom);
+    }
+    let stale_assets = book_dir.join("assets");
+    if stale_assets.exists() {
+        let _ = fs::remove_dir_all(&stale_assets);
+    }
+
     let tmp_chapters = book_dir.join("chapters_tmp");
     if tmp_chapters.exists() {
         fs::remove_dir_all(&tmp_chapters)?;
@@ -338,10 +371,12 @@ fn write_bundle_atomically(book_dir: &Path, compiled: &CompiledBook) -> Result<(
     fs::create_dir_all(&tmp_chapters)?;
 
     for ch in &compiled.chapters {
-        let path = tmp_chapters.join(format!("ch_{:04}.json", ch.chapter_index + 1));
-        let json = serde_json::to_vec(ch)?;
+        let path = tmp_chapters.join(format!("ch_{:04}.json.zst", ch.chapter_index + 1));
+        let json_bytes = serde_json::to_vec(ch)?;
+        let compressed = zstd::encode_all(json_bytes.as_slice(), 6)
+            .context("Failed zstd-compressing chapter JSON")?;
         let mut f = File::create(&path)?;
-        f.write_all(&json)?;
+        f.write_all(&compressed)?;
         f.sync_all()?;
     }
 
@@ -363,7 +398,7 @@ fn write_bundle_atomically(book_dir: &Path, compiled: &CompiledBook) -> Result<(
     let final_manifest = book_dir.join("manifest.json");
     {
         let mut f = File::create(&tmp_manifest)?;
-        f.write_all(&serde_json::to_vec_pretty(&compiled.manifest)?)?;
+        f.write_all(&serde_json::to_vec(&compiled.manifest)?)?;
         f.sync_all()?;
     }
     fs::rename(&tmp_manifest, &final_manifest)?;
@@ -541,17 +576,138 @@ mod tests {
         )?;
 
         assert!(book_dir.join("manifest.json").exists());
-        assert!(book_dir.join("chapters/ch_0001.json").exists());
+        assert!(book_dir.join("chapters/ch_0001.json.zst").exists());
+        assert!(!book_dir.join("chapters/ch_0001.json").exists());
         assert!(!book_dir.join("chapters_tmp").exists());
+        assert!(!book_dir.join("raw_geometry.rkyv").exists());
+        assert!(!book_dir.join("assets").exists());
         assert_eq!(compiled.chapters.len(), 1);
+
+        // Verify fast zstd reader round-trip
+        let roundtrip_doc = read_chapter_doc_zst(&book_dir, 0)?;
+        assert_eq!(roundtrip_doc.chapter_index, 0);
 
         // FTS5 index updated
         let hits = db.search_fts(Some("book-1"), "quantum", 5)?;
         assert_eq!(hits.len(), 1);
+        assert!(hits[0].snippet.contains('\x01'));
 
         // Reading anchor remapped from placeholder block 99 -> valid compiled block
         let remapped = get_reading_anchor(&db, "book-1")?.unwrap();
         assert_ne!(remapped.block_id, 99);
+
+        fs::remove_dir_all(&base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_book_storage_budget() -> Result<()> {
+        let base = std::env::temp_dir().join(format!("vellum_budget_{}", std::process::id()));
+        if base.exists() {
+            fs::remove_dir_all(&base)?;
+        }
+        let book_dir = base.join("books").join("budget-book");
+        let db_path = base.join("vellum_library.db");
+        let db = VellumDb::open(&db_path)?;
+
+        upsert_imported_book(
+            &db,
+            &ImportBookInput {
+                book_id: "budget-book".into(),
+                content_sha256: "sha_budget".into(),
+                title: "Storage Budget Audit".into(),
+                author: Some("Vellum Benchmark".into()),
+                language: "en".into(),
+                total_source_pages: 40,
+                total_chapters: 4,
+                total_words: 8000,
+                cover_rel_path: None,
+                source_pdf_archived: false,
+                reflow_config_json: "{}".into(),
+            },
+        )?;
+
+        let mut pages = Vec::new();
+        let mut raw_text_bytes = 0usize;
+        for p in 0..40u32 {
+            let mut spans = Vec::new();
+            if p % 10 == 0 {
+                let title = format!("Chapter {}", (p / 10) + 1);
+                raw_text_bytes += title.len();
+                let mut h = raw_span(&title, 0.12, 0.12, 0.70, 0.16);
+                h.font_size_pt = 20.0;
+                h.is_bold = true;
+                spans.push(h);
+            }
+            for row in 0..24usize {
+                let y0 = 0.20 + (row as f32 * 0.028);
+                let sentence = format!(
+                    "Paragraph {row} on page {p}: offline reflow architecture eliminates redundant bitmap bloat across long literary novels while preserving exact typographical anchors."
+                );
+                raw_text_bytes += sentence.len();
+                spans.push(raw_span(&sentence, 0.12, y0, 0.88, y0 + 0.018));
+            }
+            pages.push(RawPage {
+                page_index: p,
+                width_pt: 612.0,
+                height_pt: 792.0,
+                spans,
+                horizontal_rules: Vec::new(),
+                images: vec![crate::model::RawImageObj {
+                    rect: NormRect::new_clamped(0.15, 0.72, 0.85, 0.88),
+                    pixel_width: 400,
+                    pixel_height: 200,
+                }],
+                paths: Vec::new(),
+                max_image_coverage: 0.11,
+                origin: PageOrigin::DigitalPdf,
+            });
+        }
+
+        let geom = CachedBookGeometry {
+            schema_version: 1,
+            total_source_pages: 40,
+            title: "Storage Budget Audit".into(),
+            author: Some("Vellum Benchmark".into()),
+            language: "en".into(),
+            outline: Vec::new(),
+            pages,
+        };
+
+        compile_geometry_to_bundle(
+            Some(&db),
+            "budget-book",
+            &book_dir,
+            None,
+            &geom,
+            &ReflowConfig::default(),
+            false,
+        )?;
+
+        fn dir_bytes(dir: &Path) -> Result<u64> {
+            let mut total = 0u64;
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                let p = entry.path();
+                if p.file_name().is_some_and(|n| n == "source.pdf") {
+                    continue;
+                }
+                if p.is_dir() {
+                    total += dir_bytes(&p)?;
+                } else {
+                    total += fs::metadata(&p)?.len();
+                }
+            }
+            Ok(total)
+        }
+
+        let disk_bytes = dir_bytes(&book_dir)?;
+        assert!(!book_dir.join("raw_geometry.rkyv").exists());
+        assert!(!book_dir.join("assets").exists());
+        assert!(
+            (disk_bytes as f64) < (raw_text_bytes as f64) * 0.50,
+            "expected compiled book bytes ({disk_bytes}) < 0.50 * raw text ({raw_text_bytes})"
+        );
 
         fs::remove_dir_all(&base)?;
         Ok(())

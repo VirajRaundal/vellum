@@ -458,7 +458,15 @@ pub fn soft_delete_book(db: &VellumDb, book_id: &str) -> Result<bool> {
             params![hlc, book_id],
         )?;
         if changed > 0 {
-            tx.execute("DELETE FROM blocks_fts WHERE book_id = ?1", params![book_id])?;
+            tx.execute(
+                "DELETE FROM blocks_fts
+                 WHERE rowid IN (SELECT doc_id FROM block_fts_meta WHERE book_id = ?1)",
+                params![book_id],
+            )?;
+            tx.execute(
+                "DELETE FROM block_fts_meta WHERE book_id = ?1",
+                params![book_id],
+            )?;
             VellumDb::record_oplog(
                 &tx,
                 &hlc,
