@@ -461,6 +461,27 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     await refreshBooks();
   }
 
+  Future<void> reorderShelves(int oldIndex, int newIndex) async {
+    final current = state.valueOrNull;
+    if (current == null) return;
+    final list = List<ShelfSummary>.from(current.effectiveShelves);
+    if (oldIndex < 0 || oldIndex >= list.length) return;
+    final targetIndex = newIndex.clamp(0, list.length - 1);
+    if (targetIndex == oldIndex) return;
+
+    final moved = list.removeAt(oldIndex);
+    list.insert(targetIndex, moved);
+    state = AsyncData(current.copyWith(shelves: list));
+
+    final persisted = await rust_lib.reorderShelves(
+      orderedNames: [for (final s in list) s.name],
+    );
+    final latest = state.valueOrNull;
+    if (latest != null) {
+      state = AsyncData(latest.copyWith(shelves: persisted));
+    }
+  }
+
   Future<void> updateAnnotationNoteAndColor({
     required LibraryAnnotationItem item,
     required String colorToken,

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:vellum/src/core/theme/reader_theme.dart';
@@ -254,13 +255,12 @@ class _BookshelfLibraryScreenState
                 ),
                 SizedBox(
                   height: 44,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
                     children: [
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
+                        padding: const EdgeInsets.only(left: 16, right: 8),
                         child: _ShelfFolderChip(
+                          key: const ValueKey('shelf_chip_all'),
                           label: 'All Books',
                           count: state.books.length,
                           selected: activeShelf == null,
@@ -271,26 +271,54 @@ class _BookshelfLibraryScreenState
                               .setSelectedTag(null),
                         ),
                       ),
-                      for (final shelf in shelves)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: _ShelfFolderChip(
-                            label: shelf.name,
-                            count: shelf.bookCount,
-                            selected: activeShelf?.toLowerCase() ==
-                                shelf.name.toLowerCase(),
-                            palette: palette,
-                            onTap: () => ref
-                                .read(libraryControllerProvider.notifier)
-                                .setSelectedTag(shelf.name),
-                            onLongPress: () => showShelfOptionsSheet(
-                              context,
-                              ref,
-                              shelf,
-                              palette,
+                      Expanded(
+                        child: ReorderableListView.builder(
+                          key: const ValueKey('shelves_reorder_list'),
+                          scrollDirection: Axis.horizontal,
+                          buildDefaultDragHandles: false,
+                          padding: const EdgeInsets.only(right: 16),
+                          itemCount: shelves.length,
+                          onReorderStart: (_) => HapticFeedback.mediumImpact(),
+                          onReorderItem: (oldIndex, newIndex) => ref
+                              .read(libraryControllerProvider.notifier)
+                              .reorderShelves(oldIndex, newIndex),
+                          proxyDecorator: (child, index, animation) =>
+                              AnimatedBuilder(
+                            animation: animation,
+                            builder: (_, c) => Transform.scale(
+                              scale: 1.04,
+                              child: Material(
+                                color: Colors.transparent,
+                                elevation: 6,
+                                borderRadius: BorderRadius.circular(14),
+                                child: c,
+                              ),
                             ),
+                            child: child,
                           ),
+                          itemBuilder: (context, index) {
+                            final shelf = shelves[index];
+                            return ReorderableDelayedDragStartListener(
+                              key: ValueKey('shelf_item_${shelf.name}'),
+                              index: index,
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: _ShelfFolderChip(
+                                  key: ValueKey('shelf_chip_${shelf.name}'),
+                                  label: shelf.name,
+                                  count: shelf.bookCount,
+                                  selected: activeShelf?.toLowerCase() ==
+                                      shelf.name.toLowerCase(),
+                                  palette: palette,
+                                  onTap: () => ref
+                                      .read(libraryControllerProvider.notifier)
+                                      .setSelectedTag(shelf.name),
+                                ),
+                              ),
+                            );
+                          },
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -634,16 +662,15 @@ class _ShelfFolderChip extends StatelessWidget {
   final bool isAllBooks;
   final VellumThemePalette palette;
   final VoidCallback onTap;
-  final VoidCallback? onLongPress;
 
   const _ShelfFolderChip({
+    super.key,
     required this.label,
     required this.count,
     required this.selected,
     required this.palette,
     required this.onTap,
     this.isAllBooks = false,
-    this.onLongPress,
   });
 
   @override
@@ -656,7 +683,6 @@ class _ShelfFolderChip extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
-        onLongPress: onLongPress,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(

@@ -107,29 +107,44 @@ impl VellumDb {
                 "INSERT INTO device_meta (id, device_id, last_hlc) VALUES (1, 'local', '0')",
                 [],
             )?;
-            tx.pragma_update(None, "user_version", 2)?;
+            tx.pragma_update(None, "user_version", 3)?;
             tx.commit()?;
-        } else if user_version < 2 {
-            let tx = writer.transaction()?;
-            tx.execute_batch(
-                "DROP TABLE IF EXISTS blocks_fts;
-                 DROP TABLE IF EXISTS block_fts_meta;
-                 CREATE TABLE block_fts_meta (
-                     doc_id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                     book_id       TEXT NOT NULL,
-                     chapter_index INTEGER NOT NULL,
-                     block_id      INTEGER NOT NULL
-                 );
-                 CREATE INDEX idx_block_fts_meta_book ON block_fts_meta(book_id);
-                 CREATE VIRTUAL TABLE blocks_fts USING fts5(
-                     content,
-                     content='',
-                     contentless_delete=1,
-                     tokenize = 'porter unicode61 remove_diacritics 2'
-                 );",
-            )?;
-            tx.pragma_update(None, "user_version", 2)?;
-            tx.commit()?;
+        } else {
+            if user_version < 2 {
+                let tx = writer.transaction()?;
+                tx.execute_batch(
+                    "DROP TABLE IF EXISTS blocks_fts;
+                     DROP TABLE IF EXISTS block_fts_meta;
+                     CREATE TABLE block_fts_meta (
+                         doc_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                         book_id       TEXT NOT NULL,
+                         chapter_index INTEGER NOT NULL,
+                         block_id      INTEGER NOT NULL
+                     );
+                     CREATE INDEX idx_block_fts_meta_book ON block_fts_meta(book_id);
+                     CREATE VIRTUAL TABLE blocks_fts USING fts5(
+                         content,
+                         content='',
+                         contentless_delete=1,
+                         tokenize = 'porter unicode61 remove_diacritics 2'
+                     );",
+                )?;
+                tx.pragma_update(None, "user_version", 2)?;
+                tx.commit()?;
+            }
+            if user_version < 3 {
+                let has_sort_order: bool = writer
+                    .prepare("PRAGMA table_info(tags)")?
+                    .query_map([], |r| r.get::<_, String>(1))?
+                    .filter_map(std::result::Result::ok)
+                    .any(|col| col == "sort_order");
+                let tx = writer.transaction()?;
+                if !has_sort_order {
+                    tx.execute_batch("ALTER TABLE tags ADD COLUMN sort_order INTEGER;")?;
+                }
+                tx.pragma_update(None, "user_version", 3)?;
+                tx.commit()?;
+            }
         }
 
         let reader = Connection::open_with_flags(

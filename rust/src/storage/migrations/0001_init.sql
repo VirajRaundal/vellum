@@ -31,6 +31,7 @@ CREATE TABLE tags (
     tag_id          TEXT PRIMARY KEY,
     name            TEXT NOT NULL COLLATE NOCASE UNIQUE,
     color_hex       TEXT,
+    sort_order      INTEGER,
     updated_at_hlc  TEXT NOT NULL,
     deleted_at_hlc  TEXT
 ) WITHOUT ROWID;

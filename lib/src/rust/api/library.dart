@@ -93,3 +93,8 @@ Future<List<String>> setBookShelves(
         {required String bookId, required List<String> shelfNames}) =>
     RustLib.instance.api
         .crateApiLibrarySetBookShelves(bookId: bookId, shelfNames: shelfNames);
+
+Future<List<ShelfSummary>> reorderShelves(
+        {required List<String> orderedNames}) =>
+    RustLib.instance.api
+        .crateApiLibraryReorderShelves(orderedNames: orderedNames);

@@ -184,3 +184,8 @@ pub fn delete_shelf(name: String) -> Result<bool> {
 pub fn set_book_shelves(book_id: String, shelf_names: Vec<String>) -> Result<Vec<String>> {
     catalog::set_book_shelves(get_library_db()?, &book_id, &shelf_names)
 }
+
+#[frb]
+pub fn reorder_shelves(ordered_names: Vec<String>) -> Result<Vec<ShelfSummary>> {
+    catalog::reorder_shelves(get_library_db()?, &ordered_names)
+}

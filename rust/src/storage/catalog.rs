@@ -416,6 +416,80 @@ pub fn remap_annotation_coordinates(
     })
 }
 
+fn next_shelf_sort_order(tx: &rusqlite::Transaction<'_>) -> Result<i64> {
+    let max_order: Option<i64> = tx
+        .query_row(
+            "SELECT MAX(sort_order) FROM tags WHERE deleted_at_hlc IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(max_order.map_or(0, |m| m + 1))
+}
+
+struct ExistingTagRow {
+    id: String,
+    color: Option<String>,
+    deleted_at: Option<String>,
+    sort_order: Option<i64>,
+}
+
+fn ensure_tag_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    color_hex: Option<&str>,
+    hlc: &str,
+) -> Result<(String, Option<String>)> {
+    let existing: Option<ExistingTagRow> = tx
+        .query_row(
+            "SELECT tag_id, color_hex, deleted_at_hlc, sort_order
+             FROM tags
+             WHERE name = ?1 COLLATE NOCASE",
+            params![name],
+            |r| {
+                Ok(ExistingTagRow {
+                    id: r.get(0)?,
+                    color: r.get(1)?,
+                    deleted_at: r.get(2)?,
+                    sort_order: r.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    match existing {
+        Some(row) => {
+            let final_color = color_hex.map(str::to_string).or(row.color);
+            let final_order = if row.deleted_at.is_some() || row.sort_order.is_none() {
+                Some(next_shelf_sort_order(tx)?)
+            } else {
+                row.sort_order
+            };
+            tx.execute(
+                "UPDATE tags
+                 SET name = ?1,
+                     color_hex = ?2,
+                     sort_order = ?3,
+                     deleted_at_hlc = NULL,
+                     updated_at_hlc = ?4
+                 WHERE tag_id = ?5",
+                params![name, final_color, final_order, hlc, row.id],
+            )?;
+            Ok((row.id, final_color))
+        }
+        None => {
+            let id = uuid::Uuid::now_v7().to_string();
+            let sort_order = next_shelf_sort_order(tx)?;
+            tx.execute(
+                "INSERT INTO tags (tag_id, name, color_hex, sort_order, updated_at_hlc, deleted_at_hlc)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+                params![id, name, color_hex, sort_order, hlc],
+            )?;
+            Ok((id, color_hex.map(str::to_string)))
+        }
+    }
+}
+
 pub fn assign_book_tag(
     db: &VellumDb,
     book_id: &str,
@@ -426,31 +500,7 @@ pub fn assign_book_tag(
     let hlc = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let existing_tag_id: Option<String> = tx
-            .query_row(
-                "SELECT tag_id FROM tags WHERE name = ?1",
-                params![trimmed],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let tag_id = match existing_tag_id {
-            Some(id) => {
-                tx.execute(
-                    "UPDATE tags SET deleted_at_hlc = NULL, updated_at_hlc = ?1 WHERE tag_id = ?2",
-                    params![hlc, id],
-                )?;
-                id
-            }
-            None => {
-                let id = uuid::Uuid::now_v7().to_string();
-                tx.execute(
-                    "INSERT INTO tags (tag_id, name, color_hex, updated_at_hlc, deleted_at_hlc)
-                     VALUES (?1, ?2, ?3, ?4, NULL)",
-                    params![id, trimmed, color_hex, hlc],
-                )?;
-                id
-            }
-        };
+        let (tag_id, _) = ensure_tag_in_tx(&tx, trimmed, color_hex, &hlc)?;
         tx.execute(
             "INSERT INTO book_tags (book_id, tag_id, updated_at_hlc, deleted_at_hlc)
              VALUES (?1, ?2, ?3, NULL)
@@ -491,7 +541,7 @@ pub fn list_library_shelves(db: &VellumDb) -> Result<Vec<ShelfSummary>> {
              LEFT JOIN books b ON b.book_id = bt.book_id AND b.deleted_at_hlc IS NULL
              WHERE t.deleted_at_hlc IS NULL
              GROUP BY t.tag_id
-             ORDER BY t.name COLLATE NOCASE ASC",
+             ORDER BY COALESCE(t.sort_order, 2147483647) ASC, t.name COLLATE NOCASE ASC",
         )?;
         let rows = stmt.query_map([], |r| {
             let cnt: i64 = r.get(3)?;
@@ -518,37 +568,7 @@ pub fn create_shelf(db: &VellumDb, name: &str, color_hex: Option<&str>) -> Resul
 
     let shelf = db.with_writer(|conn| {
         let tx = conn.transaction()?;
-        let existing: Option<(String, Option<String>)> = tx
-            .query_row(
-                "SELECT tag_id, color_hex FROM tags WHERE name = ?1 COLLATE NOCASE",
-                params![trimmed],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let (tag_id, resolved_color) = match existing {
-            Some((id, prev_color)) => {
-                let final_color = clean_color.map(str::to_string).or(prev_color);
-                tx.execute(
-                    "UPDATE tags
-                     SET name = ?1,
-                         color_hex = ?2,
-                         deleted_at_hlc = NULL,
-                         updated_at_hlc = ?3
-                     WHERE tag_id = ?4",
-                    params![trimmed, final_color, hlc, id],
-                )?;
-                (id, final_color)
-            }
-            None => {
-                let id = uuid::Uuid::now_v7().to_string();
-                tx.execute(
-                    "INSERT INTO tags (tag_id, name, color_hex, updated_at_hlc, deleted_at_hlc)
-                     VALUES (?1, ?2, ?3, ?4, NULL)",
-                    params![id, trimmed, clean_color, hlc],
-                )?;
-                (id, clean_color.map(str::to_string))
-            }
-        };
+        let (tag_id, resolved_color) = ensure_tag_in_tx(&tx, trimmed, clean_color, &hlc)?;
         let cnt: i64 = tx.query_row(
             "SELECT COUNT(DISTINCT b.book_id)
              FROM book_tags bt
@@ -567,6 +587,29 @@ pub fn create_shelf(db: &VellumDb, name: &str, color_hex: Option<&str>) -> Resul
     })?;
     db.checkpoint_wal()?;
     Ok(shelf)
+}
+
+pub fn reorder_shelves(db: &VellumDb, ordered_names: &[String]) -> Result<Vec<ShelfSummary>> {
+    let hlc = db.next_stamp();
+    db.with_writer(|conn| {
+        let tx = conn.transaction()?;
+        for (idx, raw) in ordered_names.iter().enumerate() {
+            let clean = raw.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            tx.execute(
+                "UPDATE tags
+                 SET sort_order = ?1, updated_at_hlc = ?2
+                 WHERE name = ?3 COLLATE NOCASE AND deleted_at_hlc IS NULL",
+                params![idx as i64, hlc, clean],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })?;
+    db.checkpoint_wal()?;
+    list_library_shelves(db)
 }
 
 pub fn rename_shelf(db: &VellumDb, old_name: &str, new_name: &str) -> Result<bool> {
@@ -676,31 +719,7 @@ pub fn set_book_shelves(
         )?;
 
         for name in &normalized {
-            let existing: Option<String> = tx
-                .query_row(
-                    "SELECT tag_id FROM tags WHERE name = ?1 COLLATE NOCASE",
-                    params![name],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let tag_id = match existing {
-                Some(id) => {
-                    tx.execute(
-                        "UPDATE tags SET deleted_at_hlc = NULL, updated_at_hlc = ?1 WHERE tag_id = ?2",
-                        params![hlc, id],
-                    )?;
-                    id
-                }
-                None => {
-                    let id = uuid::Uuid::now_v7().to_string();
-                    tx.execute(
-                        "INSERT INTO tags (tag_id, name, color_hex, updated_at_hlc, deleted_at_hlc)
-                         VALUES (?1, ?2, NULL, ?3, NULL)",
-                        params![id, name, hlc],
-                    )?;
-                    id
-                }
-            };
+            let (tag_id, _) = ensure_tag_in_tx(&tx, name, None, &hlc)?;
             tx.execute(
                 "INSERT INTO book_tags (book_id, tag_id, updated_at_hlc, deleted_at_hlc)
                  VALUES (?1, ?2, ?3, NULL)
@@ -1011,6 +1030,20 @@ mod tests {
         assert!(shelves.iter().any(|s| s.name == "Programming" && s.book_count == 0));
         assert!(delete_shelf(&db, "CS Theory")?);
         assert_eq!(list_book_tag_names(&db, "bk-2")?, vec!["ML Research"]);
+
+        let reordered = reorder_shelves(
+            &db,
+            &["Programming".to_string(), "ML Research".to_string()],
+        )?;
+        let names: Vec<String> = reordered.into_iter().map(|s| s.name).collect();
+        assert_eq!(names, vec!["Programming", "ML Research"]);
+
+        let reordered2 = reorder_shelves(
+            &db,
+            &["ML Research".to_string(), "Programming".to_string()],
+        )?;
+        let names2: Vec<String> = reordered2.into_iter().map(|s| s.name).collect();
+        assert_eq!(names2, vec!["ML Research", "Programming"]);
 
         let all_anns = list_all_annotations(&db, None, Some("amber"), false)?;
         assert_eq!(all_anns.len(), 1);

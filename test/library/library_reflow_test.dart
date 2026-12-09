@@ -16,6 +16,17 @@ import 'package:vellum/src/rust/storage/db.dart';
 
 class _StubLibraryController extends LibraryController {
   @override
+  Future<void> reorderShelves(int oldIndex, int newIndex) async {
+    final current = state.valueOrNull;
+    if (current == null) return;
+    final list = List<ShelfSummary>.from(current.effectiveShelves);
+    final targetIndex = newIndex.clamp(0, list.length - 1);
+    final moved = list.removeAt(oldIndex);
+    list.insert(targetIndex, moved);
+    state = AsyncData(current.copyWith(shelves: list));
+  }
+
+  @override
   Future<LibraryState> build() async => LibraryState(
         books: [
           BookCatalogItem(
@@ -190,6 +201,34 @@ void main() {
     expect(find.text('Other PDFs'), findsOneWidget);
     expect(find.text('Physics'), findsOneWidget);
     expect(find.text('incoming.pdf'), findsOneWidget);
+
+    // "All Books" is pinned left of user shelves; long-press dragging reorders shelves.
+    final allBooksX = tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_all'))).dx;
+    final physicsBeforeX = tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_Physics'))).dx;
+    final csBeforeX = tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_CS'))).dx;
+    expect(allBooksX, lessThan(physicsBeforeX));
+    expect(physicsBeforeX, lessThan(csBeforeX));
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey('shelf_chip_CS'))),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveTo(
+      tester.getCenter(find.byKey(const ValueKey('shelf_chip_Physics'))) -
+          const Offset(24, 0),
+    );
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_all'))).dx,
+      equals(allBooksX),
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_CS'))).dx,
+      lessThan(tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_Physics'))).dx),
+    );
 
     // Scroll grid card into view before long pressing to open actions sheet
     final cardTitle = find.text('Engineering Compilers').last;
