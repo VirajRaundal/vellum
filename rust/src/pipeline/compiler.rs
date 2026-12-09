@@ -1,10 +1,8 @@
-use crate::backend::pdfium::get_pdfium;
-use crate::backend::pdfium_extract::extract_raw_page_from_pdfium;
-use crate::backend::{PdfBackend, RgbaBuffer};
+use crate::backend::lopdf_extract::LopdfBackend;
+use crate::backend::PdfBackend;
 use crate::hybrid::{extract_hybrid_regions_for_page, ExtractedHybridFigure};
 use crate::model::{
-    ChapterDoc, NormRect, OutlineEntry, RawPage, ReflowConfig, SemanticBlock, SourceAnchor,
-    WordDictionary,
+    ChapterDoc, NormRect, RawPage, ReflowConfig, SemanticBlock, SourceAnchor, WordDictionary,
 };
 use crate::pipeline::chapters::{
     compile_chapters_and_manifest, AnnotatedBlock, BlockLayoutMeta, BookMetadataInput,
@@ -22,10 +20,9 @@ use crate::storage::catalog::{
 use crate::storage::db::VellumDb;
 use crate::storage::geometry::CachedBookGeometry;
 use anyhow::{Context, Result};
-use pdfium_render::prelude::*;
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 
 static DEHYPHEN_FST: OnceLock<fst::Set<Vec<u8>>> = OnceLock::new();
@@ -61,95 +58,12 @@ pub fn load_dehyphen_fst_from_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub struct PdfiumDocBackend {
-    pdf_path: PathBuf,
+pub fn open_lopdf_backend(pdf_path: &Path) -> Result<LopdfBackend> {
+    LopdfBackend::open(pdf_path)
 }
 
-impl PdfiumDocBackend {
-    pub fn new(pdf_path: PathBuf) -> Self {
-        Self { pdf_path }
-    }
-}
-
-impl PdfBackend for PdfiumDocBackend {
-    fn page_count(&self) -> Result<u32> {
-        let pdfium = get_pdfium()?;
-        let doc = pdfium.load_pdf_from_file(&self.pdf_path, None)?;
-        Ok(doc.pages().len() as u32)
-    }
-
-    fn extract_outline(&self) -> Result<Vec<OutlineEntry>> {
-        let pdfium = get_pdfium()?;
-        let doc = pdfium.load_pdf_from_file(&self.pdf_path, None)?;
-        let mut out = Vec::new();
-        for bm in doc.bookmarks().iter() {
-            let title = bm.title().unwrap_or_default().trim().to_string();
-            if title.is_empty() {
-                continue;
-            }
-            if let Some(dest) = bm.destination() {
-                if let Ok(page_idx) = dest.page_index() {
-                    out.push(OutlineEntry {
-                        title,
-                        level: 1,
-                        page_index: page_idx as u32,
-                        dest_y_norm: None,
-                    });
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn extract_page_geometry(&self, page_index: u32) -> Result<RawPage> {
-        let s = self
-            .pdf_path
-            .to_str()
-            .context("Invalid UTF-8 in PDF path")?;
-        extract_raw_page_from_pdfium(s, page_index)
-    }
-
-    fn render_page_region(
-        &self,
-        page_index: u32,
-        crop_norm: Option<NormRect>,
-        dpi: u16,
-    ) -> Result<RgbaBuffer> {
-        let pdfium = get_pdfium()?;
-        let doc = pdfium.load_pdf_from_file(&self.pdf_path, None)?;
-        let page = doc.pages().get(page_index as PdfPageIndex)?;
-        let scale = (dpi as f32 / 72.0).clamp(0.5, 6.0);
-        let full_w = (page.width().value * scale).round().max(1.0) as i32;
-        let full_h = (page.height().value * scale).round().max(1.0) as i32;
-
-        let cfg = PdfRenderConfig::new()
-            .set_target_width(full_w)
-            .set_maximum_height(full_h);
-        let img = page.render_with_config(&cfg)?.as_image()?.to_rgba8();
-
-        let (img_w, img_h) = img.dimensions();
-        if let Some(crop) = crop_norm {
-            let x0 = (crop.x0 * img_w as f32).floor().max(0.0) as u32;
-            let y0 = (crop.y0 * img_h as f32).floor().max(0.0) as u32;
-            let x1 = (crop.x1 * img_w as f32).ceil().min(img_w as f32) as u32;
-            let y1 = (crop.y1 * img_h as f32).ceil().min(img_h as f32) as u32;
-            let cw = x1.saturating_sub(x0).max(1);
-            let ch = y1.saturating_sub(y0).max(1);
-            let cropped = image::imageops::crop_imm(&img, x0, y0, cw, ch).to_image();
-            Ok(RgbaBuffer {
-                width: cw,
-                height: ch,
-                bytes: cropped.into_raw(),
-            })
-        } else {
-            Ok(RgbaBuffer {
-                width: img_w,
-                height: img_h,
-                bytes: img.into_raw(),
-            })
-        }
-    }
-}
+#[allow(dead_code)]
+fn _assert_pdf_backend<B: PdfBackend>(_backend: &B) {}
 
 pub fn compile_geometry_to_bundle(
     db: Option<&VellumDb>,

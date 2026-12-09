@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/rust/api/dictionary.dart' as rust_dict;
 
@@ -6,12 +8,34 @@ typedef DictionaryLookupFn = Future<rust_dict.DictionaryEntry?> Function(
   String word,
 );
 
+const MethodChannel _iosDictChannel = MethodChannel('com.vellum.reader/ios_dict');
+
 Future<void> showOfflineDictionarySheet({
   required BuildContext context,
   required String word,
   required VellumThemePalette palette,
   DictionaryLookupFn? lookupOverride,
-}) {
+}) async {
+  if (Platform.isIOS && lookupOverride == null) {
+    try {
+      final hasDef = await _iosDictChannel.invokeMethod<bool>(
+            'hasDefinition',
+            <String, dynamic>{'term': word.trim()},
+          ) ??
+          false;
+      if (hasDef) {
+        final opened = await _iosDictChannel.invokeMethod<bool>(
+              'openSystemDictionary',
+              <String, dynamic>{'term': word.trim()},
+            ) ??
+            false;
+        if (opened) return;
+      }
+    } catch (_) {
+      // Fall back to bottom sheet UI if platform channel is unavailable.
+    }
+  }
+  if (!context.mounted) return;
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: palette.hudSurface,
@@ -163,6 +187,19 @@ class _OfflineDictionarySheetState extends State<OfflineDictionarySheet> {
                               fontSize: 14,
                             ),
                           ),
+                          if (Platform.isIOS && widget.lookupOverride == null) ...[
+                            const SizedBox(height: 12),
+                            FilledButton.tonalIcon(
+                              onPressed: () {
+                                _iosDictChannel.invokeMethod<bool>(
+                                  'openSystemDictionary',
+                                  <String, dynamic>{'term': current.word},
+                                );
+                              },
+                              icon: const Icon(Icons.menu_book_outlined, size: 18),
+                              label: const Text('Look Up in Apple Dictionary'),
+                            ),
+                          ],
                         ],
                       ),
                     );

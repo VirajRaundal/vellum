@@ -4,9 +4,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
-import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 
-typedef XRayFrameLoaderFn = Future<rust_engine.XRayFrame> Function(
+typedef XRayFrameLoaderFn = Future<PdfRawFrame> Function(
   int pageIndex,
   int targetWidthPx,
 );
@@ -113,17 +113,18 @@ class _XRaySourcePeekOverlayState extends State<XRaySourcePeekOverlay> {
       final size = MediaQuery.sizeOf(context);
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final targetWidthPx = (size.width * dpr).round().clamp(720, 1600);
-      final loader = widget.frameLoaderOverride ??
-          (int pIdx, int widthPx) => rust_engine.renderXrayFrame(
-                pdfPath: widget.pdfPath,
-                pageIndex: pIdx,
-                targetWidthPx: widthPx,
-              );
-
-      final frame = await loader(pageIndex, targetWidthPx);
-      if (!mounted || gen != _loadGeneration) return;
-
-      final decoded = await _decodeRgbaImage(frame);
+      final ui.Image decoded;
+      if (widget.frameLoaderOverride != null) {
+        final frame = await widget.frameLoaderOverride!(pageIndex, targetWidthPx);
+        if (!mounted || gen != _loadGeneration) return;
+        decoded = await PdfRenderService.decodeRawFrame(frame);
+      } else {
+        decoded = await PdfRenderService.renderPageUiImage(
+          pdfPath: widget.pdfPath,
+          pageIndex: pageIndex,
+          targetWidth: targetWidthPx,
+        );
+      }
       if (!mounted || gen != _loadGeneration) {
         decoded.dispose();
         return;
@@ -142,18 +143,6 @@ class _XRaySourcePeekOverlayState extends State<XRaySourcePeekOverlay> {
         _error = '$e';
       });
     }
-  }
-
-  Future<ui.Image> _decodeRgbaImage(rust_engine.XRayFrame frame) {
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      frame.rgbaBytes,
-      frame.width,
-      frame.height,
-      ui.PixelFormat.rgba8888,
-      completer.complete,
-    );
-    return completer.future;
   }
 
   void _stepPage(int delta) {

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/pipeline/ocr_ingest.dart';
 
@@ -109,10 +110,12 @@ class OcrCoordinator {
         'p_$pageIndex.jpg',
       );
       try {
-        await rust_engine.renderOcrScratchJpeg(
+        final rendered = await PdfRenderService.renderPageToFile(
           pdfPath: pdfPath,
           pageIndex: pageIndex,
-          outJpegPath: scratchPath,
+          targetWidth: 1600,
+          outPath: scratchPath,
+          jpegQuality: 90,
         );
 
         final response = channelOverride != null
@@ -147,8 +150,8 @@ class OcrCoordinator {
         results.add(
           OcrPageInput(
             pageIndex: pageIndex,
-            pageWidthPt: 612.0,
-            pageHeightPt: 792.0,
+            pageWidthPt: rendered.pageWidthPt,
+            pageHeightPt: rendered.pageHeightPt,
             words: words,
           ),
         );

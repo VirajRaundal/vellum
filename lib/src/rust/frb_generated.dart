@@ -77,7 +77,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => -2023698047;
+  int get rustContentHash => -1064545958;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -152,27 +152,6 @@ abstract class RustLibApi extends BaseApi {
       required String booksRootDir,
       required String reflowConfigJson});
 
-  Future<void> crateApiEngineRenderOcrScratchJpeg(
-      {required String pdfPath,
-      required int pageIndex,
-      required String outJpegPath});
-
-  Future<void> crateApiEngineRenderPdfRegionJpeg(
-      {required String pdfPath,
-      required int pageIndex,
-      required double cropX0,
-      required double cropY0,
-      required double cropX1,
-      required double cropY1,
-      required int targetWidthPx,
-      required int jpegQuality,
-      required String outJpegPath});
-
-  Future<XRayFrame> crateApiEngineRenderXrayFrame(
-      {required String pdfPath,
-      required int pageIndex,
-      required int targetWidthPx});
-
   Future<String> crateApiLibrarySaveReadingPosition(
       {required String bookId,
       required int chapterIndex,
@@ -186,6 +165,9 @@ abstract class RustLibApi extends BaseApi {
 
   Future<String> crateApiLibraryUpsertAnnotation(
       {required UpsertAnnotationInput input});
+
+  Future<void> crateApiDictionaryWriteZstdAssetToFile(
+      {required List<int> compressedBytes, required String outPath});
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -715,128 +697,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiEngineRenderOcrScratchJpeg(
-      {required String pdfPath,
-      required int pageIndex,
-      required String outJpegPath}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(pdfPath, serializer);
-        sse_encode_u_32(pageIndex, serializer);
-        sse_encode_String(outJpegPath, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 19, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_AnyhowException,
-      ),
-      constMeta: kCrateApiEngineRenderOcrScratchJpegConstMeta,
-      argValues: [pdfPath, pageIndex, outJpegPath],
-      apiImpl: this,
-    ));
-  }
-
-  TaskConstMeta get kCrateApiEngineRenderOcrScratchJpegConstMeta =>
-      const TaskConstMeta(
-        debugName: "render_ocr_scratch_jpeg",
-        argNames: ["pdfPath", "pageIndex", "outJpegPath"],
-      );
-
-  @override
-  Future<void> crateApiEngineRenderPdfRegionJpeg(
-      {required String pdfPath,
-      required int pageIndex,
-      required double cropX0,
-      required double cropY0,
-      required double cropX1,
-      required double cropY1,
-      required int targetWidthPx,
-      required int jpegQuality,
-      required String outJpegPath}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(pdfPath, serializer);
-        sse_encode_u_32(pageIndex, serializer);
-        sse_encode_f_32(cropX0, serializer);
-        sse_encode_f_32(cropY0, serializer);
-        sse_encode_f_32(cropX1, serializer);
-        sse_encode_f_32(cropY1, serializer);
-        sse_encode_u_32(targetWidthPx, serializer);
-        sse_encode_u_8(jpegQuality, serializer);
-        sse_encode_String(outJpegPath, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 20, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_unit,
-        decodeErrorData: sse_decode_AnyhowException,
-      ),
-      constMeta: kCrateApiEngineRenderPdfRegionJpegConstMeta,
-      argValues: [
-        pdfPath,
-        pageIndex,
-        cropX0,
-        cropY0,
-        cropX1,
-        cropY1,
-        targetWidthPx,
-        jpegQuality,
-        outJpegPath
-      ],
-      apiImpl: this,
-    ));
-  }
-
-  TaskConstMeta get kCrateApiEngineRenderPdfRegionJpegConstMeta =>
-      const TaskConstMeta(
-        debugName: "render_pdf_region_jpeg",
-        argNames: [
-          "pdfPath",
-          "pageIndex",
-          "cropX0",
-          "cropY0",
-          "cropX1",
-          "cropY1",
-          "targetWidthPx",
-          "jpegQuality",
-          "outJpegPath"
-        ],
-      );
-
-  @override
-  Future<XRayFrame> crateApiEngineRenderXrayFrame(
-      {required String pdfPath,
-      required int pageIndex,
-      required int targetWidthPx}) {
-    return handler.executeNormal(NormalTask(
-      callFfi: (port_) {
-        final serializer = SseSerializer(generalizedFrbRustBinding);
-        sse_encode_String(pdfPath, serializer);
-        sse_encode_u_32(pageIndex, serializer);
-        sse_encode_u_32(targetWidthPx, serializer);
-        pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 21, port: port_);
-      },
-      codec: SseCodec(
-        decodeSuccessData: sse_decode_x_ray_frame,
-        decodeErrorData: sse_decode_AnyhowException,
-      ),
-      constMeta: kCrateApiEngineRenderXrayFrameConstMeta,
-      argValues: [pdfPath, pageIndex, targetWidthPx],
-      apiImpl: this,
-    ));
-  }
-
-  TaskConstMeta get kCrateApiEngineRenderXrayFrameConstMeta =>
-      const TaskConstMeta(
-        debugName: "render_xray_frame",
-        argNames: ["pdfPath", "pageIndex", "targetWidthPx"],
-      );
-
-  @override
   Future<String> crateApiLibrarySaveReadingPosition(
       {required String bookId,
       required int chapterIndex,
@@ -854,7 +714,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_f_64(progressRatio, serializer);
         sse_encode_opt_String(sourceAnchorJson, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 22, port: port_);
+            funcId: 19, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -896,7 +756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(rawQuery, serializer);
         sse_encode_u_32(limit, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 23, port: port_);
+            funcId: 20, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_list_fts_search_hit,
@@ -922,7 +782,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         final serializer = SseSerializer(generalizedFrbRustBinding);
         sse_encode_box_autoadd_upsert_annotation_input(input, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
-            funcId: 24, port: port_);
+            funcId: 21, port: port_);
       },
       codec: SseCodec(
         decodeSuccessData: sse_decode_String,
@@ -938,6 +798,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "upsert_annotation",
         argNames: ["input"],
+      );
+
+  @override
+  Future<void> crateApiDictionaryWriteZstdAssetToFile(
+      {required List<int> compressedBytes, required String outPath}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_list_prim_u_8_loose(compressedBytes, serializer);
+        sse_encode_String(outPath, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 22, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_unit,
+        decodeErrorData: sse_decode_AnyhowException,
+      ),
+      constMeta: kCrateApiDictionaryWriteZstdAssetToFileConstMeta,
+      argValues: [compressedBytes, outPath],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiDictionaryWriteZstdAssetToFileConstMeta =>
+      const TaskConstMeta(
+        debugName: "write_zstd_asset_to_file",
+        argNames: ["compressedBytes", "outPath"],
       );
 
   @protected
@@ -1175,6 +1062,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<int>;
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -1363,19 +1256,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       colorToken: dco_decode_String(arr[10]),
       sourceAnchorsJson: dco_decode_String(arr[11]),
       createdAtMs: dco_decode_i_64(arr[12]),
-    );
-  }
-
-  @protected
-  XRayFrame dco_decode_x_ray_frame(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
-    return XRayFrame(
-      width: dco_decode_u_32(arr[0]),
-      height: dco_decode_u_32(arr[1]),
-      rgbaBytes: dco_decode_list_prim_u_8_strict(arr[2]),
     );
   }
 
@@ -1677,6 +1557,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -1931,16 +1818,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  XRayFrame sse_decode_x_ray_frame(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_width = sse_decode_u_32(deserializer);
-    var var_height = sse_decode_u_32(deserializer);
-    var var_rgbaBytes = sse_decode_list_prim_u_8_strict(deserializer);
-    return XRayFrame(
-        width: var_width, height: var_height, rgbaBytes: var_rgbaBytes);
-  }
-
-  @protected
   void sse_encode_AnyhowException(
       AnyhowException self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2187,6 +2064,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_u_8_loose(
+      List<int> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer
+        .putUint8List(self is Uint8List ? self : Uint8List.fromList(self));
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
       Uint8List self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -2375,13 +2261,5 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.colorToken, serializer);
     sse_encode_String(self.sourceAnchorsJson, serializer);
     sse_encode_i_64(self.createdAtMs, serializer);
-  }
-
-  @protected
-  void sse_encode_x_ray_frame(XRayFrame self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_u_32(self.width, serializer);
-    sse_encode_u_32(self.height, serializer);
-    sse_encode_list_prim_u_8_strict(self.rgbaBytes, serializer);
   }
 }

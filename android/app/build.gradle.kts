@@ -24,8 +24,11 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
             pickFirsts += listOf("**/libc++_shared.so")
+        }
+        dex {
+            useLegacyPackaging = true
         }
     }
 

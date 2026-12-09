@@ -9,7 +9,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
 default = []
-cli = ["dep:clap"]
+cli = ["dep:clap", "dep:image"]
 dict-builder = ["dep:clap", "dep:flate2"]
 
 [[bin]]
@@ -26,8 +26,8 @@ required-features = ["dict-builder"]
 # FFI Bridge (align exact version with installed flutter_rust_bridge_codegen)
 flutter_rust_bridge = "=2.12.0"
 
-# PDF Backend (runtime dynamic binding + mutex guard for background threads)
-pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_latest", "image_025", "thread_safe"] }
+# Pure-Rust Lightweight PDF Text & Geometry Extractor
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 
 # Serialization & Zero-Copy Reflow Studio Cache
 serde = { version = "1.0", features = ["derive"] }
@@ -40,31 +40,31 @@ rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 
 # Text Reflow, De-Hyphenation, Hashing & Parallel Processing
 rayon = "1.10"
-regex = "1.11"
+regex = { version = "1.11", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 unicode-normalization = "0.1"
 fst = "0.4"
 uuid = { version = "1.11", features = ["v7"] }
 sha2 = "0.10"
 
-# Hybrid Figure Cropping & EPUB Export (WebP + PNG/JPEG transcoding + pure-Rust ZIP)
-image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg"] }
+# Pure-Rust ZIP & Date/Time (image only linked for desktop CLI builds)
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# Optional Desktop Tooling Dependencies (excluded from mobile builds)
+clap = { version = "4.5", features = ["derive"], optional = true }
+flate2 = { version = "1.0", optional = true }
+image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg"], optional = true }
 
 # Error Handling
 thiserror = "2.0"
 anyhow = "1.0"
 
-# Optional Desktop Tooling Dependencies (excluded from mobile builds)
-clap = { version = "4.5", features = ["derive"], optional = true }
-flate2 = { version = "1.0", optional = true }
-
 [dev-dependencies]
 criterion = "0.5"
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "z"
+lto = true
 codegen-units = 1
 strip = "symbols"
 panic = "abort"

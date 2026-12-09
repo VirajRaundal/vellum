@@ -2,12 +2,16 @@ use crate::export::xhtml::{escape_xml, render_chapter_xhtml};
 use crate::model::{BookManifest, ChapterDoc, TocNode};
 use crate::pipeline::compiler::read_chapter_doc_zst;
 use anyhow::{Context, Result};
+#[cfg(feature = "cli")]
 use image::codecs::jpeg::JpegEncoder;
+#[cfg(feature = "cli")]
 use image::ImageFormat;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{Cursor, Write as _};
+#[cfg(feature = "cli")]
+use std::io::Cursor;
+use std::io::Write as _;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -170,17 +174,25 @@ fn transcode_asset(
     if policy == EpubImagePolicy::ModernWebp {
         return Ok(("webp", "image/webp", webp_bytes.to_vec()));
     }
-    let decoded = image::load_from_memory(webp_bytes)
-        .context("Failed decoding WebP asset for EPUB transcoding")?;
-    let mut out = Cursor::new(Vec::new());
-    if is_diagram_or_eq {
-        decoded.write_to(&mut out, ImageFormat::Png)?;
-        Ok(("png", "image/png", out.into_inner()))
-    } else {
-        let rgb = decoded.to_rgb8();
-        let encoder = JpegEncoder::new_with_quality(&mut out, 88);
-        rgb.write_with_encoder(encoder)?;
-        Ok(("jpg", "image/jpeg", out.into_inner()))
+    #[cfg(feature = "cli")]
+    {
+        let decoded = image::load_from_memory(webp_bytes)
+            .context("Failed decoding WebP asset for EPUB transcoding")?;
+        let mut out = Cursor::new(Vec::new());
+        if is_diagram_or_eq {
+            decoded.write_to(&mut out, ImageFormat::Png)?;
+            Ok(("png", "image/png", out.into_inner()))
+        } else {
+            let rgb = decoded.to_rgb8();
+            let encoder = JpegEncoder::new_with_quality(&mut out, 88);
+            rgb.write_with_encoder(encoder)?;
+            Ok(("jpg", "image/jpeg", out.into_inner()))
+        }
+    }
+    #[cfg(not(feature = "cli"))]
+    {
+        let _ = is_diagram_or_eq;
+        Ok(("webp", "image/webp", webp_bytes.to_vec()))
     }
 }
 
@@ -352,7 +364,6 @@ fn render_content_opf(
 mod tests {
     use super::*;
     use crate::model::{ChapterMeta, HybridKind, ReflowConfig, SemanticBlock, SplitStrategyUsed};
-    use image::RgbImage;
     use std::io::Read;
     use zip::ZipArchive;
 
@@ -366,8 +377,7 @@ mod tests {
         fs::create_dir_all(dir.join("assets"))?;
 
         // Write dummy cover.jpg and verify compressed chapter + lightweight figure metadata
-        let rgb = RgbImage::from_pixel(16, 16, image::Rgb([255, 255, 255]));
-        rgb.save_with_format(dir.join("cover.jpg"), ImageFormat::Jpeg)?;
+        fs::write(dir.join("cover.jpg"), b"\xFF\xD8\xFF\xE0dummy-jpeg")?;
 
         let ch0 = ChapterDoc {
             chapter_index: 0,

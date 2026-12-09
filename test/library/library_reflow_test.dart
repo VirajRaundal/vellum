@@ -8,9 +8,9 @@ import 'package:vellum/src/features/library/library_screen.dart';
 import 'package:vellum/src/features/library/state/library_controller.dart';
 import 'package:vellum/src/features/library/widgets/global_search_sheet.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 import 'package:vellum/src/features/reflow_studio/models/reflow_config_dto.dart';
 import 'package:vellum/src/features/reflow_studio/widgets/pdf_margin_crop_canvas.dart';
-import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/storage/catalog.dart';
 import 'package:vellum/src/rust/storage/db.dart';
 
@@ -175,7 +175,7 @@ void main() {
                 nightInvert: false,
                 palette: VellumThemePalette.paper,
                 onCropChanged: (r) => setState(() => latestCrop = r),
-                frameLoaderOverride: (_, __) async => rust_engine.XRayFrame(
+                frameLoaderOverride: (_, __) async => PdfRawFrame(
                   width: 30,
                   height: 40,
                   rgbaBytes: Uint8List.fromList(

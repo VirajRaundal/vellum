@@ -1,8 +1,8 @@
 use crate::api::library::try_get_library_db;
-use crate::backend::pdfium::get_pdfium;
-use crate::backend::pdfium_extract::{extract_raw_page_from_document, ImageBlankCache};
+use crate::backend::lopdf_extract::LopdfBackend;
+use crate::backend::PdfBackend;
 use crate::frb_generated::StreamSink;
-use crate::model::{OutlineEntry, ReflowConfig};
+use crate::model::ReflowConfig;
 use crate::pipeline::compiler::{
     compile_geometry_to_bundle, get_dehyphen_dict, load_dehyphen_fst_from_file,
 };
@@ -14,11 +14,9 @@ use crate::storage::catalog::{
 use crate::storage::geometry::CachedBookGeometry;
 use anyhow::{Context, Result};
 use flutter_rust_bridge::frb;
-use image::codecs::jpeg::JpegEncoder;
-use pdfium_render::prelude::*;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -28,13 +26,6 @@ pub struct ImportProgress {
     pub total_pages: u32,
     pub book_id: String,
     pub pending_ocr_pages: Vec<u32>,
-}
-
-#[derive(Debug, Clone)]
-pub struct XRayFrame {
-    pub width: u32,
-    pub height: u32,
-    pub rgba_bytes: Vec<u8>,
 }
 
 #[frb]
@@ -71,52 +62,16 @@ pub fn import_pdf_book(
     let sandbox_pdf = book_dir.join("source.pdf");
     fs::copy(src_path, &sandbox_pdf)
         .with_context(|| format!("Failed copying PDF into {}", sandbox_pdf.display()))?;
-    let sandbox_pdf_str = sandbox_pdf
-        .to_str()
-        .context("Sandbox PDF path contains invalid UTF-8")?;
 
-    let pdfium = get_pdfium()?;
-    let document = pdfium
-        .load_pdf_from_file(sandbox_pdf_str, None)
-        .with_context(|| format!("PDFium failed opening {}", sandbox_pdf.display()))?;
-
-    let total_pages = document.pages().len() as u32;
+    let backend = LopdfBackend::open(&sandbox_pdf)?;
+    let total_pages = backend.page_count()?;
     let fallback_title = src_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Untitled")
         .to_string();
-    let title = document
-        .metadata()
-        .get(PdfDocumentMetadataTagType::Title)
-        .map(|t| t.value().trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_title);
-    let author = document
-        .metadata()
-        .get(PdfDocumentMetadataTagType::Author)
-        .map(|t| t.value().trim().to_string())
-        .filter(|s| !s.is_empty());
-
-    let mut outline = Vec::new();
-    for bm in document.bookmarks().iter() {
-        let bm_title = bm.title().unwrap_or_default().trim().to_string();
-        if bm_title.is_empty() {
-            continue;
-        }
-        if let Some(dest) = bm.destination() {
-            if let Ok(page_idx) = dest.page_index() {
-                outline.push(OutlineEntry {
-                    title: bm_title,
-                    level: 1,
-                    page_index: page_idx as u32,
-                    dest_y_norm: None,
-                });
-            }
-        }
-    }
-
-    let has_cover = render_cover_jpg_from_doc(&document, &book_dir.join("cover.jpg")).is_ok();
+    let (title, author) = backend.extract_title_and_author(&fallback_title);
+    let outline = backend.extract_outline().unwrap_or_default();
 
     let _ = sink.add(ImportProgress {
         stage: "extracting".to_string(),
@@ -129,10 +84,9 @@ pub fn import_pdf_book(
     let dict = get_dehyphen_dict();
     let mut pages = Vec::with_capacity(total_pages as usize);
     let mut pending_ocr_pages = Vec::new();
-    let mut blank_cache = ImageBlankCache::new();
 
     for p in 0..total_pages {
-        let raw_page = extract_raw_page_from_document(&document, p, Some(&mut blank_cache))?;
+        let raw_page = backend.extract_page_geometry(p)?;
         let only_invisible =
             !raw_page.spans.is_empty() && raw_page.spans.iter().all(|s| s.is_invisible);
         let triage = classify_page(
@@ -161,7 +115,7 @@ pub fn import_pdf_book(
             });
         }
     }
-    drop(document);
+    drop(backend);
 
     let geom = CachedBookGeometry {
         schema_version: 1,
@@ -205,7 +159,7 @@ pub fn import_pdf_book(
                 total_source_pages: total_pages,
                 total_chapters: compiled.chapters.len() as u32,
                 total_words: compiled.manifest.total_words,
-                cover_rel_path: has_cover.then(|| "cover.jpg".to_string()),
+                cover_rel_path: Some("cover.jpg".to_string()),
                 source_pdf_archived: true,
                 reflow_config_json: serde_json::to_string(&config)?,
             },
@@ -268,96 +222,6 @@ pub fn recompile_book_reflow(
     } else {
         Ok(1)
     }
-}
-
-#[frb]
-pub fn render_pdf_region_jpeg(
-    pdf_path: String,
-    page_index: u32,
-    crop_x0: f32,
-    crop_y0: f32,
-    crop_x1: f32,
-    crop_y1: f32,
-    target_width_px: u32,
-    jpeg_quality: u8,
-    out_jpeg_path: String,
-) -> Result<()> {
-    let pdfium = get_pdfium()?;
-    let doc = pdfium.load_pdf_from_file(&pdf_path, None)?;
-    let page = doc.pages().get(page_index as PdfPageIndex)?;
-    let x0 = crop_x0.clamp(0.0, 1.0);
-    let y0 = crop_y0.clamp(0.0, 1.0);
-    let x1 = crop_x1.clamp(x0 + 0.005, 1.0);
-    let y1 = crop_y1.clamp(y0 + 0.005, 1.0);
-
-    let full_w = ((target_width_px.max(64) as f32) / (x1 - x0)).clamp(64.0, 3200.0) as i32;
-    let cfg = PdfRenderConfig::new().set_target_width(full_w);
-    let rgb = page.render_with_config(&cfg)?.as_image()?.to_rgb8();
-    let (img_w, img_h) = rgb.dimensions();
-
-    let px0 = (x0 * img_w as f32).floor().max(0.0) as u32;
-    let py0 = (y0 * img_h as f32).floor().max(0.0) as u32;
-    let px1 = (x1 * img_w as f32).ceil().min(img_w as f32) as u32;
-    let py1 = (y1 * img_h as f32).ceil().min(img_h as f32) as u32;
-    let cw = px1.saturating_sub(px0).max(1);
-    let ch = py1.saturating_sub(py0).max(1);
-    let cropped = image::imageops::crop_imm(&rgb, px0, py0, cw, ch).to_image();
-
-    let out_path = Path::new(&out_jpeg_path);
-    if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp_path = out_path.with_extension("jpg.tmp");
-    {
-        let mut writer = BufWriter::new(File::create(&tmp_path)?);
-        let encoder = JpegEncoder::new_with_quality(&mut writer, jpeg_quality.clamp(30, 95));
-        cropped.write_with_encoder(encoder)?;
-        writer.flush()?;
-    }
-    fs::rename(&tmp_path, out_path)?;
-    Ok(())
-}
-
-#[frb]
-pub fn render_xray_frame(
-    pdf_path: String,
-    page_index: u32,
-    target_width_px: u32,
-) -> Result<XRayFrame> {
-    let pdfium = get_pdfium()?;
-    let doc = pdfium.load_pdf_from_file(&pdf_path, None)?;
-    let page = doc.pages().get(page_index as PdfPageIndex)?;
-    let cfg = PdfRenderConfig::new().set_target_width(target_width_px.max(64) as i32);
-    let rgba = page.render_with_config(&cfg)?.as_image()?.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    Ok(XRayFrame {
-        width,
-        height,
-        rgba_bytes: rgba.into_raw(),
-    })
-}
-
-#[frb]
-pub fn render_ocr_scratch_jpeg(
-    pdf_path: String,
-    page_index: u32,
-    out_jpeg_path: String,
-) -> Result<()> {
-    let pdfium = get_pdfium()?;
-    let doc = pdfium.load_pdf_from_file(&pdf_path, None)?;
-    let page = doc.pages().get(page_index as PdfPageIndex)?;
-    let target_w = (page.width().value * (240.0 / 72.0)).round().clamp(800.0, 2400.0) as i32;
-    let cfg = PdfRenderConfig::new().set_target_width(target_w);
-    let rgb = page.render_with_config(&cfg)?.as_image()?.to_rgb8();
-
-    let out_path = Path::new(&out_jpeg_path);
-    if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut writer = BufWriter::new(File::create(out_path)?);
-    let encoder = JpegEncoder::new_with_quality(&mut writer, 90);
-    rgb.write_with_encoder(encoder)?;
-    Ok(())
 }
 
 #[frb]
@@ -434,52 +298,14 @@ fn extract_cached_geometry_from_pdf(
     pdf_path: &Path,
     title_fallback: &str,
 ) -> Result<CachedBookGeometry> {
-    let pdf_str = pdf_path
-        .to_str()
-        .context("Invalid UTF-8 in PDF path")?;
-    let pdfium = get_pdfium()?;
-    let document = pdfium
-        .load_pdf_from_file(pdf_str, None)
-        .with_context(|| format!("PDFium failed opening {}", pdf_path.display()))?;
-    let total_pages = document.pages().len() as u32;
-    let title = document
-        .metadata()
-        .get(PdfDocumentMetadataTagType::Title)
-        .map(|t| t.value().trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| title_fallback.to_string());
-    let author = document
-        .metadata()
-        .get(PdfDocumentMetadataTagType::Author)
-        .map(|t| t.value().trim().to_string())
-        .filter(|s| !s.is_empty());
-
-    let mut outline = Vec::new();
-    for bm in document.bookmarks().iter() {
-        let bm_title = bm.title().unwrap_or_default().trim().to_string();
-        if bm_title.is_empty() {
-            continue;
-        }
-        if let Some(dest) = bm.destination() {
-            if let Ok(page_idx) = dest.page_index() {
-                outline.push(OutlineEntry {
-                    title: bm_title,
-                    level: 1,
-                    page_index: page_idx as u32,
-                    dest_y_norm: None,
-                });
-            }
-        }
-    }
+    let backend = LopdfBackend::open(pdf_path)?;
+    let total_pages = backend.page_count()?;
+    let (title, author) = backend.extract_title_and_author(title_fallback);
+    let outline = backend.extract_outline().unwrap_or_default();
 
     let mut pages = Vec::with_capacity(total_pages as usize);
-    let mut blank_cache = ImageBlankCache::new();
     for p in 0..total_pages {
-        pages.push(extract_raw_page_from_document(
-            &document,
-            p,
-            Some(&mut blank_cache),
-        )?);
+        pages.push(backend.extract_page_geometry(p)?);
     }
 
     Ok(CachedBookGeometry {
@@ -548,15 +374,4 @@ fn sha256_streaming_64kb(path: &Path) -> Result<String> {
         let _ = write!(hex, "{b:02x}");
     }
     Ok(hex)
-}
-
-fn render_cover_jpg_from_doc(doc: &PdfDocument, out_path: &Path) -> Result<()> {
-    let page0 = doc.pages().get(0)?;
-    let cfg = PdfRenderConfig::new().set_target_width(300);
-    let rgb = page0.render_with_config(&cfg)?.as_image()?.to_rgb8();
-    let mut writer = BufWriter::new(File::create(out_path)?);
-    let encoder = JpegEncoder::new_with_quality(&mut writer, 75);
-    rgb.write_with_encoder(encoder)?;
-    writer.flush()?;
-    Ok(())
 }

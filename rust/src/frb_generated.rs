@@ -38,7 +38,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2023698047;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1064545958;
 
 // Section: executor
 
@@ -726,141 +726,6 @@ fn wire__crate__api__engine__recompile_book_reflow_impl(
         },
     )
 }
-fn wire__crate__api__engine__render_ocr_scratch_jpeg_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "render_ocr_scratch_jpeg",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_pdf_path = <String>::sse_decode(&mut deserializer);
-            let api_page_index = <u32>::sse_decode(&mut deserializer);
-            let api_out_jpeg_path = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || {
-                        let output_ok = crate::api::engine::render_ocr_scratch_jpeg(
-                            api_pdf_path,
-                            api_page_index,
-                            api_out_jpeg_path,
-                        )?;
-                        Ok(output_ok)
-                    })(),
-                )
-            }
-        },
-    )
-}
-fn wire__crate__api__engine__render_pdf_region_jpeg_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "render_pdf_region_jpeg",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_pdf_path = <String>::sse_decode(&mut deserializer);
-            let api_page_index = <u32>::sse_decode(&mut deserializer);
-            let api_crop_x0 = <f32>::sse_decode(&mut deserializer);
-            let api_crop_y0 = <f32>::sse_decode(&mut deserializer);
-            let api_crop_x1 = <f32>::sse_decode(&mut deserializer);
-            let api_crop_y1 = <f32>::sse_decode(&mut deserializer);
-            let api_target_width_px = <u32>::sse_decode(&mut deserializer);
-            let api_jpeg_quality = <u8>::sse_decode(&mut deserializer);
-            let api_out_jpeg_path = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || {
-                        let output_ok = crate::api::engine::render_pdf_region_jpeg(
-                            api_pdf_path,
-                            api_page_index,
-                            api_crop_x0,
-                            api_crop_y0,
-                            api_crop_x1,
-                            api_crop_y1,
-                            api_target_width_px,
-                            api_jpeg_quality,
-                            api_out_jpeg_path,
-                        )?;
-                        Ok(output_ok)
-                    })(),
-                )
-            }
-        },
-    )
-}
-fn wire__crate__api__engine__render_xray_frame_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "render_xray_frame",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_pdf_path = <String>::sse_decode(&mut deserializer);
-            let api_page_index = <u32>::sse_decode(&mut deserializer);
-            let api_target_width_px = <u32>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
-                    (move || {
-                        let output_ok = crate::api::engine::render_xray_frame(
-                            api_pdf_path,
-                            api_page_index,
-                            api_target_width_px,
-                        )?;
-                        Ok(output_ok)
-                    })(),
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__library__save_reading_position_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -978,6 +843,45 @@ fn wire__crate__api__library__upsert_annotation_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::library::upsert_annotation(api_input)?;
+                        Ok(output_ok)
+                    })(),
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__dictionary__write_zstd_asset_to_file_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "write_zstd_asset_to_file",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_compressed_bytes = <Vec<u8>>::sse_decode(&mut deserializer);
+            let api_out_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::dictionary::write_zstd_asset_to_file(
+                            api_compressed_bytes,
+                            api_out_path,
+                        )?;
                         Ok(output_ok)
                     })(),
                 )
@@ -1580,20 +1484,6 @@ impl SseDecode for crate::storage::db::UpsertAnnotationInput {
     }
 }
 
-impl SseDecode for crate::api::engine::XRayFrame {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_width = <u32>::sse_decode(deserializer);
-        let mut var_height = <u32>::sse_decode(deserializer);
-        let mut var_rgbaBytes = <Vec<u8>>::sse_decode(deserializer);
-        return crate::api::engine::XRayFrame {
-            width: var_width,
-            height: var_height,
-            rgba_bytes: var_rgbaBytes,
-        };
-    }
-}
-
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -1659,21 +1549,17 @@ fn pde_ffi_dispatcher_primary_impl(
         18 => {
             wire__crate__api__engine__recompile_book_reflow_impl(port, ptr, rust_vec_len, data_len)
         }
-        19 => wire__crate__api__engine__render_ocr_scratch_jpeg_impl(
+        19 => {
+            wire__crate__api__library__save_reading_position_impl(port, ptr, rust_vec_len, data_len)
+        }
+        20 => wire__crate__api__library__search_library_fts_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__library__upsert_annotation_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__dictionary__write_zstd_asset_to_file_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => {
-            wire__crate__api__engine__render_pdf_region_jpeg_impl(port, ptr, rust_vec_len, data_len)
-        }
-        21 => wire__crate__api__engine__render_xray_frame_impl(port, ptr, rust_vec_len, data_len),
-        22 => {
-            wire__crate__api__library__save_reading_position_impl(port, ptr, rust_vec_len, data_len)
-        }
-        23 => wire__crate__api__library__search_library_fts_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__library__upsert_annotation_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2074,25 +1960,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::storage::db::UpsertAnnotationInput
     for crate::storage::db::UpsertAnnotationInput
 {
     fn into_into_dart(self) -> crate::storage::db::UpsertAnnotationInput {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::engine::XRayFrame {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.width.into_into_dart().into_dart(),
-            self.height.into_into_dart().into_dart(),
-            self.rgba_bytes.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::engine::XRayFrame {}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::engine::XRayFrame>
-    for crate::api::engine::XRayFrame
-{
-    fn into_into_dart(self) -> crate::api::engine::XRayFrame {
         self
     }
 }
@@ -2541,15 +2408,6 @@ impl SseEncode for crate::storage::db::UpsertAnnotationInput {
         <String>::sse_encode(self.color_token, serializer);
         <String>::sse_encode(self.source_anchors_json, serializer);
         <i64>::sse_encode(self.created_at_ms, serializer);
-    }
-}
-
-impl SseEncode for crate::api::engine::XRayFrame {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <u32>::sse_encode(self.width, serializer);
-        <u32>::sse_encode(self.height, serializer);
-        <Vec<u8>>::sse_encode(self.rgba_bytes, serializer);
     }
 }
 

@@ -4,6 +4,8 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let ocrHandler = OcrChannelHandler()
+  private let pdfRenderHandler = PdfRenderChannelHandler()
+  private let iosDictHandler = IosDictionaryChannelHandler()
 
   override func application(
     _ application: UIApplication,
@@ -20,6 +22,20 @@ import UIKit
         binaryMessenger: registrar.messenger()
       )
       channel.setMethodCallHandler(ocrHandler.handle)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "com.vellum.reader.pdf_render") {
+      let channel = FlutterMethodChannel(
+        name: "com.vellum.reader/pdf_render",
+        binaryMessenger: registrar.messenger()
+      )
+      channel.setMethodCallHandler(pdfRenderHandler.handle)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "com.vellum.reader.ios_dict") {
+      let channel = FlutterMethodChannel(
+        name: "com.vellum.reader/ios_dict",
+        binaryMessenger: registrar.messenger()
+      )
+      channel.setMethodCallHandler(iosDictHandler.handle)
     }
   }
 }

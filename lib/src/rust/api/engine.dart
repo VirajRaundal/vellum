@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 import '../pipeline/ocr_ingest.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_saved_ocr_overlay`, `extract_cached_geometry_from_pdf`, `load_saved_ocr_overlay`, `render_cover_jpg_from_doc`, `save_ocr_overlay`, `sha256_streaming_64kb`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `apply_saved_ocr_overlay`, `extract_cached_geometry_from_pdf`, `load_saved_ocr_overlay`, `save_ocr_overlay`, `sha256_streaming_64kb`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 Future<void> initDehyphenDictionary({required String fstZstPath}) =>
     RustLib.instance.api
@@ -27,41 +27,6 @@ Future<int> recompileBookReflow(
         bookId: bookId,
         booksRootDir: booksRootDir,
         reflowConfigJson: reflowConfigJson);
-
-Future<void> renderPdfRegionJpeg(
-        {required String pdfPath,
-        required int pageIndex,
-        required double cropX0,
-        required double cropY0,
-        required double cropX1,
-        required double cropY1,
-        required int targetWidthPx,
-        required int jpegQuality,
-        required String outJpegPath}) =>
-    RustLib.instance.api.crateApiEngineRenderPdfRegionJpeg(
-        pdfPath: pdfPath,
-        pageIndex: pageIndex,
-        cropX0: cropX0,
-        cropY0: cropY0,
-        cropX1: cropX1,
-        cropY1: cropY1,
-        targetWidthPx: targetWidthPx,
-        jpegQuality: jpegQuality,
-        outJpegPath: outJpegPath);
-
-Future<XRayFrame> renderXrayFrame(
-        {required String pdfPath,
-        required int pageIndex,
-        required int targetWidthPx}) =>
-    RustLib.instance.api.crateApiEngineRenderXrayFrame(
-        pdfPath: pdfPath, pageIndex: pageIndex, targetWidthPx: targetWidthPx);
-
-Future<void> renderOcrScratchJpeg(
-        {required String pdfPath,
-        required int pageIndex,
-        required String outJpegPath}) =>
-    RustLib.instance.api.crateApiEngineRenderOcrScratchJpeg(
-        pdfPath: pdfPath, pageIndex: pageIndex, outJpegPath: outJpegPath);
 
 Future<int> commitOcrBatchAndRecompile(
         {required String bookId,
@@ -107,28 +72,4 @@ class ImportProgress {
           totalPages == other.totalPages &&
           bookId == other.bookId &&
           pendingOcrPages == other.pendingOcrPages;
-}
-
-class XRayFrame {
-  final int width;
-  final int height;
-  final Uint8List rgbaBytes;
-
-  const XRayFrame({
-    required this.width,
-    required this.height,
-    required this.rgbaBytes,
-  });
-
-  @override
-  int get hashCode => width.hashCode ^ height.hashCode ^ rgbaBytes.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is XRayFrame &&
-          runtimeType == other.runtimeType &&
-          width == other.width &&
-          height == other.height &&
-          rgbaBytes == other.rgbaBytes;
 }

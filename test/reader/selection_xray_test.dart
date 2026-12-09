@@ -7,10 +7,10 @@ import 'package:vellum/src/features/reader/pagination/paginator.dart';
 import 'package:vellum/src/features/reader/selection/selection_resolver.dart';
 import 'package:vellum/src/features/reader/selection/selection_toolbar.dart';
 import 'package:vellum/src/features/reader/selection/text_selection_overlay.dart';
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 import 'package:vellum/src/features/reader/widgets/offline_dictionary_sheet.dart';
 import 'package:vellum/src/features/reader/widgets/xray_source_peek_overlay.dart';
 import 'package:vellum/src/rust/api/dictionary.dart' as rust_dict;
-import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -300,7 +300,7 @@ void main() {
             onClose: () => closed = true,
             frameLoaderOverride: (pageIndex, _) async {
               loadedPages.add(pageIndex);
-              return rust_engine.XRayFrame(
+              return PdfRawFrame(
                 width: 4,
                 height: 4,
                 rgbaBytes: Uint8List.fromList(

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/api/export.dart' as rust_export;
 import 'package:vellum/src/rust/api/library.dart' as rust_lib;
@@ -259,6 +260,22 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         onDone: () async {
           _removeJob(jobId);
           _subscriptions.remove(sub);
+          if (resolvedBookId.isNotEmpty) {
+            final bookDir = p.join(latest.booksRootDir, resolvedBookId);
+            final coverFile = File(p.join(bookDir, 'cover.jpg'));
+            final sourcePdf = p.join(bookDir, 'source.pdf');
+            if (!coverFile.existsSync() && File(sourcePdf).existsSync()) {
+              try {
+                await PdfRenderService.renderPageToFile(
+                  pdfPath: sourcePdf,
+                  pageIndex: 0,
+                  targetWidth: 300,
+                  outPath: coverFile.path,
+                  jpegQuality: 75,
+                );
+              } catch (_) {}
+            }
+          }
           await refreshBooks();
           if (lastOcrPages.isNotEmpty && resolvedBookId.isNotEmpty) {
             ref.read(pendingOcrHookProvider)?.call(

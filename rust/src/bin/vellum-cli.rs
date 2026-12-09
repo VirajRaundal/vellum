@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use vellum_core::backend::pdfium::get_pdfium;
-use vellum_core::backend::pdfium_extract::extract_raw_page_from_pdfium;
+use vellum_core::backend::lopdf_extract::LopdfBackend;
+use vellum_core::backend::PdfBackend;
 use vellum_core::export::epub::{export_book_to_epub, EpubImagePolicy};
 use vellum_core::model::{
     NormRect, OutlineEntry, ReflowConfig, SemanticBlock, SplitStrategyUsed,
@@ -117,21 +117,14 @@ fn main() -> Result<()> {
     let dict = load_dictionary(cli.dict.as_deref())?;
     let total_start = Instant::now();
 
-    // 1. Open PDFium, read metadata, outline, and render cover thumbnail
+    // 1. Open lopdf backend, read metadata and outline
     let t0 = Instant::now();
-    let pdfium = get_pdfium()?;
-    let document = pdfium
-        .load_pdf_from_file(pdf_path_str, None)
-        .with_context(|| format!("PDFium failed to open {}", cli.input_pdf.display()))?;
+    let backend = LopdfBackend::open(&cli.input_pdf)?;
 
-    let total_pages = document.pages().len() as u32;
-    let book_title = extract_pdf_title(&document).unwrap_or_else(|| book_slug.clone());
-    let book_author = extract_pdf_author(&document);
-    let outline = extract_pdf_outline(&document);
+    let total_pages = backend.page_count()?;
+    let (book_title, book_author) = backend.extract_title_and_author(&book_slug);
+    let outline = backend.extract_outline().unwrap_or_default();
     let t_open_outline = t0.elapsed();
-
-    render_cover_webp(&document, &out_dir.join("cover.webp")).ok();
-    drop(document);
 
     // 2. Stage 0 — Page Extraction, Normalization, Columns & VisualLines
     let t_s0 = Instant::now();
@@ -146,7 +139,8 @@ fn main() -> Result<()> {
     let mut low_text_pages: u32 = 0;
 
     for p in 0..total_pages {
-        let raw_page = extract_raw_page_from_pdfium(pdf_path_str, p)
+        let raw_page = backend
+            .extract_page_geometry(p)
             .with_context(|| format!("Failed extracting page {p}"))?;
 
         let char_count: usize = raw_page
@@ -327,49 +321,6 @@ fn load_dictionary(path: Option<&Path>) -> Result<HashSet<String>> {
         }
     }
     Ok(set)
-}
-
-fn extract_pdf_title(doc: &pdfium_render::prelude::PdfDocument) -> Option<String> {
-    doc.metadata()
-        .get(pdfium_render::prelude::PdfDocumentMetadataTagType::Title)
-        .map(|t| t.value().trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-fn extract_pdf_author(doc: &pdfium_render::prelude::PdfDocument) -> Option<String> {
-    doc.metadata()
-        .get(pdfium_render::prelude::PdfDocumentMetadataTagType::Author)
-        .map(|t| t.value().trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-fn extract_pdf_outline(doc: &pdfium_render::prelude::PdfDocument) -> Vec<OutlineEntry> {
-    let mut entries = Vec::new();
-    for bm in doc.bookmarks().iter() {
-        let title = bm.title().unwrap_or_default().trim().to_string();
-        if title.is_empty() {
-            continue;
-        }
-        if let Some(dest) = bm.destination() {
-            if let Ok(page_idx) = dest.page_index() {
-                entries.push(OutlineEntry {
-                    title,
-                    level: 1,
-                    page_index: page_idx as u32,
-                    dest_y_norm: None,
-                });
-            }
-        }
-    }
-    entries
-}
-
-fn render_cover_webp(doc: &pdfium_render::prelude::PdfDocument, out_path: &Path) -> Result<()> {
-    let page0 = doc.pages().get(0)?;
-    let cfg = pdfium_render::prelude::PdfRenderConfig::new().set_target_width(600);
-    let img = page0.render_with_config(&cfg)?.as_image()?;
-    img.save_with_format(out_path, image::ImageFormat::WebP)?;
-    Ok(())
 }
 
 fn annotate_blocks_for_stage5(

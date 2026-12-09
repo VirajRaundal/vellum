@@ -3,10 +3,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 import 'package:vellum/src/features/reflow_studio/models/reflow_config_dto.dart';
-import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 
-typedef ReflowPreviewFrameLoaderFn = Future<rust_engine.XRayFrame> Function(
+typedef ReflowPreviewFrameLoaderFn = Future<PdfRawFrame> Function(
   int pageIndex,
   int targetWidthPx,
 );
@@ -76,24 +76,18 @@ class _PdfMarginCropCanvasState extends State<PdfMarginCropCanvas> {
     final gen = ++_loadGeneration;
     setState(() => _loading = true);
     try {
-      final loader = widget.frameLoaderOverride ??
-          (int pIdx, int widthPx) => rust_engine.renderXrayFrame(
-                pdfPath: widget.pdfPath,
-                pageIndex: pIdx,
-                targetWidthPx: widthPx,
-              );
-      final frame = await loader(pageIndex, 900);
-      if (!mounted || gen != _loadGeneration) return;
-
-      final completer = Completer<ui.Image>();
-      ui.decodeImageFromPixels(
-        frame.rgbaBytes,
-        frame.width,
-        frame.height,
-        ui.PixelFormat.rgba8888,
-        completer.complete,
-      );
-      final img = await completer.future;
+      final ui.Image img;
+      if (widget.frameLoaderOverride != null) {
+        final frame = await widget.frameLoaderOverride!(pageIndex, 900);
+        if (!mounted || gen != _loadGeneration) return;
+        img = await PdfRenderService.decodeRawFrame(frame);
+      } else {
+        img = await PdfRenderService.renderPageUiImage(
+          pdfPath: widget.pdfPath,
+          pageIndex: pageIndex,
+          targetWidth: 900,
+        );
+      }
       if (!mounted || gen != _loadGeneration) {
         img.dispose();
         return;

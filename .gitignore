@@ -50,3 +50,4 @@ ios/Frameworks/pdfium.xcframework/
 rust/target/pdfium/
 rust/vellum_out/
 assets/dictionaries/*.db
+assets/dictionaries/*.db.zst

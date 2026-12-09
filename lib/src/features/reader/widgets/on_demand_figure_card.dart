@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
-import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
+import 'package:vellum/src/features/reader/services/pdf_render_service.dart';
 
 typedef FigureCropRenderFn = Future<void> Function({
   required String pdfPath,
@@ -209,16 +209,20 @@ class _OnDemandFigureCardState extends State<OnDemandFigureCard> {
           outJpegPath: file.path,
         );
       } else {
-        await rust_engine.renderPdfRegionJpeg(
+        final cropWidth =
+            math.max(0.05, widget.block.cropRect.x1 - widget.block.cropRect.x0);
+        final fullWidthPx =
+            (targetWidthPx / cropWidth).round().clamp(128, 3200);
+        await PdfRenderService.renderPageToFile(
           pdfPath: widget.pdfPath,
           pageIndex: widget.block.sourcePage,
           cropX0: widget.block.cropRect.x0,
           cropY0: widget.block.cropRect.y0,
           cropX1: widget.block.cropRect.x1,
           cropY1: widget.block.cropRect.y1,
-          targetWidthPx: targetWidthPx,
+          targetWidth: fullWidthPx,
           jpegQuality: 85,
-          outJpegPath: file.path,
+          outPath: file.path,
         );
       }
 

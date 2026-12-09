@@ -24,6 +24,20 @@ pub struct DictionaryEntry {
 }
 
 #[frb]
+pub fn write_zstd_asset_to_file(compressed_bytes: Vec<u8>, out_path: String) -> Result<()> {
+    let decoded = zstd::decode_all(compressed_bytes.as_slice())
+        .context("Failed zstd-decompressing bundled dictionary asset")?;
+    let out = Path::new(&out_path);
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = out.with_extension("tmp");
+    std::fs::write(&tmp, &decoded)?;
+    std::fs::rename(&tmp, out)?;
+    Ok(())
+}
+
+#[frb]
 pub fn init_offline_dictionary(dict_db_path: String) -> Result<()> {
     if DICT_CONN.get().is_some() {
         return Ok(());
@@ -48,11 +62,10 @@ pub fn lookup_offline_word(raw_word: String) -> Result<Option<DictionaryEntry>> 
         return Ok(None);
     }
 
-    let conn = DICT_CONN
-        .get()
-        .context("Offline dictionary not initialized")?
-        .lock()
-        .unwrap();
+    let Some(dict_mutex) = DICT_CONN.get() else {
+        return Ok(None);
+    };
+    let conn = dict_mutex.lock().unwrap();
 
     let lemma_id = find_lemma_id(&conn, &cleaned)
         .or_else(|| find_inflection_lemma(&conn, &cleaned))

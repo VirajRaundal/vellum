@@ -36,6 +36,14 @@ struct Cli {
     /// Keep obsolete / archaic-only senses (excluded by default to save ~35% DB size)
     #[arg(long, default_value_t = false)]
     include_archaic: bool,
+
+    /// Produce a lean mobile DB (~2.5 MB): top 35,000 common lemmas, max 2 senses/POS, no examples/etymology
+    #[arg(long, default_value_t = false)]
+    compact: bool,
+
+    /// Maximum lemmas retained when --compact is enabled
+    #[arg(long, default_value_t = 35_000)]
+    compact_limit: usize,
 }
 
 #[derive(Deserialize)]
@@ -274,10 +282,14 @@ fn build_dictionary(cli: &Cli) -> Result<()> {
             }
 
             let ipa = select_best_ipa(&entry.sounds);
-            let etym = entry
-                .etymology_text
-                .as_deref()
-                .and_then(|e| sanitize_etymology(e, 320));
+            let etym = if cli.compact {
+                None
+            } else {
+                entry
+                    .etymology_text
+                    .as_deref()
+                    .and_then(|e| sanitize_etymology(e, 320))
+            };
 
             let lemma_id = if let Some(&existing_id) = lemma_ids.get(&word_lc) {
                 if let Some(ref ipa_val) = ipa {
@@ -336,9 +348,14 @@ fn build_dictionary(cli: &Cli) -> Result<()> {
             let mut added_for_pos = 0usize;
             let mut seen_defs: HashSet<&str> = HashSet::new();
 
+            let max_per_pos = if cli.compact {
+                cli.max_senses_per_pos.min(2)
+            } else {
+                cli.max_senses_per_pos
+            };
             for (s, def) in real_senses {
                 if *total_so_far >= cli.max_senses_per_lemma
-                    || added_for_pos >= cli.max_senses_per_pos
+                    || added_for_pos >= max_per_pos
                 {
                     break;
                 }
@@ -346,13 +363,16 @@ fn build_dictionary(cli: &Cli) -> Result<()> {
                     continue;
                 }
 
-                let example = s
-                    .examples
-                    .iter()
-                    .filter_map(|ex| ex.text.as_deref())
-                    .map(str::trim)
-                    .find(|t| t.len() >= 10 && t.len() <= 180)
-                    .map(|t| t.replace('\n', " "));
+                let example = if cli.compact {
+                    None
+                } else {
+                    s.examples
+                        .iter()
+                        .filter_map(|ex| ex.text.as_deref())
+                        .map(str::trim)
+                        .find(|t| t.len() >= 10 && t.len() <= 180)
+                        .map(|t| t.replace('\n', " "))
+                };
 
                 let syn_csv = build_synonym_csv(&s.synonyms, &entry_syns, added_for_pos == 0);
 
@@ -391,6 +411,36 @@ fn build_dictionary(cli: &Cli) -> Result<()> {
             senses_inserted,
             inflections_inserted
         );
+    }
+
+    if cli.compact && lemma_ids.len() > cli.compact_limit {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE keep_lemmas AS
+             SELECT l.lemma_id
+             FROM lemmas l
+             JOIN (
+                 SELECT lemma_id, COUNT(*) AS cnt
+                 FROM senses
+                 GROUP BY lemma_id
+             ) s ON s.lemma_id = l.lemma_id
+             ORDER BY
+                 (CASE WHEN l.ipa IS NOT NULL THEN 8 ELSE 0 END)
+                 + MIN(s.cnt, 6)
+                 + (CASE WHEN length(l.word) <= 10 AND l.word GLOB '[a-z]*' THEN 5 ELSE 0 END) DESC,
+                 length(l.word) ASC;",
+        )?;
+        tx.execute(
+            "DELETE FROM keep_lemmas WHERE rowid > ?1;",
+            params![cli.compact_limit as i64],
+        )?;
+        tx.execute_batch(
+            "DELETE FROM senses WHERE lemma_id NOT IN (SELECT lemma_id FROM keep_lemmas);
+             DELETE FROM inflections WHERE lemma_id NOT IN (SELECT lemma_id FROM keep_lemmas);
+             DELETE FROM lemmas WHERE lemma_id NOT IN (SELECT lemma_id FROM keep_lemmas);
+             DROP TABLE keep_lemmas;",
+        )?;
+        tx.commit()?;
     }
 
     conn.execute_batch(
@@ -562,12 +612,14 @@ mod tests {
         fs::write(&jsonl_path, SYNTHETIC_KAIKKI_15_LINES)?;
 
         let cli = Cli {
-            input_jsonl: jsonl_path,
+            input_jsonl: jsonl_path.clone(),
             out_db: db_path.clone(),
             out_fst: Some(fst_path.clone()),
             max_senses_per_pos: 4,
             max_senses_per_lemma: 10,
             include_archaic: false,
+            compact: false,
+            compact_limit: 35_000,
         };
         build_dictionary(&cli)?;
 
