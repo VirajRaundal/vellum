@@ -1,6 +1,7 @@
 use crate::pipeline::compiler::read_chapter_json_zst;
 use crate::storage::catalog::{
-    self, BookCatalogItem, StoredHighlight, StoredReadingAnchor,
+    self, BookCatalogItem, LibraryAnnotationItem, ShelfSummary, StoredHighlight,
+    StoredReadingAnchor,
 };
 use crate::storage::db::{FtsSearchHit, OplogEntry, UpsertAnnotationInput, VellumDb};
 use anyhow::{Context, Result};
@@ -143,6 +144,45 @@ pub fn search_library_fts(
 #[frb]
 pub fn read_chapter_json(book_dir: String, chapter_index: u32) -> Result<String> {
     read_chapter_json_zst(Path::new(&book_dir), chapter_index)
+}
+
+#[frb]
+pub fn list_all_annotations(
+    book_id: Option<String>,
+    color_token: Option<String>,
+    notes_only: bool,
+) -> Result<Vec<LibraryAnnotationItem>> {
+    catalog::list_all_annotations(
+        get_library_db()?,
+        book_id.as_deref(),
+        color_token.as_deref(),
+        notes_only,
+    )
+}
+
+#[frb]
+pub fn list_library_shelves() -> Result<Vec<ShelfSummary>> {
+    catalog::list_library_shelves(get_library_db()?)
+}
+
+#[frb]
+pub fn create_shelf(name: String, color_hex: Option<String>) -> Result<ShelfSummary> {
+    catalog::create_shelf(get_library_db()?, &name, color_hex.as_deref())
+}
+
+#[frb]
+pub fn rename_shelf(old_name: String, new_name: String) -> Result<bool> {
+    catalog::rename_shelf(get_library_db()?, &old_name, &new_name)
+}
+
+#[frb]
+pub fn delete_shelf(name: String) -> Result<bool> {
+    catalog::delete_shelf(get_library_db()?, &name)
+}
+
+#[frb]
+pub fn set_book_shelves(book_id: String, shelf_names: Vec<String>) -> Result<Vec<String>> {
+    catalog::set_book_shelves(get_library_db()?, &book_id, &shelf_names)
 }
 
 #[frb]

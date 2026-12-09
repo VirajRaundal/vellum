@@ -12,7 +12,7 @@ class UnpackedAssets {
 
 class OfflineAssetUnpacker {
   /// Bump whenever bundled dictionary or FST assets are updated.
-  static const String _assetVersion = '3';
+  static const String _assetVersion = '4';
 
   static Future<UnpackedAssets> ensureUnpacked() async {
     final supportDir = await getApplicationSupportDirectory();

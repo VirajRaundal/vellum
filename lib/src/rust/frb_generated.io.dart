@@ -88,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImportProgress dco_decode_import_progress(dynamic raw);
 
   @protected
+  LibraryAnnotationItem dco_decode_library_annotation_item(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -98,6 +101,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FtsSearchHit> dco_decode_list_fts_search_hit(dynamic raw);
+
+  @protected
+  List<LibraryAnnotationItem> dco_decode_list_library_annotation_item(
+      dynamic raw);
 
   @protected
   List<OcrPageInput> dco_decode_list_ocr_page_input(dynamic raw);
@@ -116,6 +123,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ShelfSummary> dco_decode_list_shelf_summary(dynamic raw);
 
   @protected
   List<StoredHighlight> dco_decode_list_stored_highlight(dynamic raw);
@@ -150,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  ShelfSummary dco_decode_shelf_summary(dynamic raw);
 
   @protected
   StoredHighlight dco_decode_stored_highlight(dynamic raw);
@@ -237,6 +250,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImportProgress sse_decode_import_progress(SseDeserializer deserializer);
 
   @protected
+  LibraryAnnotationItem sse_decode_library_annotation_item(
+      SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
@@ -248,6 +265,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FtsSearchHit> sse_decode_list_fts_search_hit(
+      SseDeserializer deserializer);
+
+  @protected
+  List<LibraryAnnotationItem> sse_decode_list_library_annotation_item(
       SseDeserializer deserializer);
 
   @protected
@@ -268,6 +289,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ShelfSummary> sse_decode_list_shelf_summary(
+      SseDeserializer deserializer);
 
   @protected
   List<StoredHighlight> sse_decode_list_stored_highlight(
@@ -304,6 +329,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  ShelfSummary sse_decode_shelf_summary(SseDeserializer deserializer);
 
   @protected
   StoredHighlight sse_decode_stored_highlight(SseDeserializer deserializer);
@@ -399,6 +427,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       ImportProgress self, SseSerializer serializer);
 
   @protected
+  void sse_encode_library_annotation_item(
+      LibraryAnnotationItem self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
@@ -412,6 +444,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_fts_search_hit(
       List<FtsSearchHit> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_library_annotation_item(
+      List<LibraryAnnotationItem> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_ocr_page_input(
@@ -435,6 +471,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
       Uint8List self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_shelf_summary(
+      List<ShelfSummary> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_stored_highlight(
@@ -473,6 +513,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shelf_summary(ShelfSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_stored_highlight(

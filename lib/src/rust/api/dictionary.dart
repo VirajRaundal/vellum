@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `candidate_english_stems`, `find_inflection_lemma`, `find_lemma_id`
+// These functions are ignored because they are not marked as `pub`: `candidate_english_stems`, `find_inflection_lemma`, `find_lemma_id`, `lookup_lemma_with_variants`, `normalize_lookup_word`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
 Future<void> writeZstdAssetToFile(

@@ -39,6 +39,51 @@ class _StubLibraryController extends LibraryController {
             furthestRatio: 0.42,
             tags: const ['Physics', 'Reference'],
           ),
+          BookCatalogItem(
+            bookId: 'b2',
+            contentSha256: 'def',
+            title: 'Engineering Compilers',
+            author: 'Keith Cooper',
+            language: 'en',
+            totalSourcePages: 320,
+            totalChapters: 14,
+            totalWords: 95000,
+            coverRelPath: null,
+            sourcePdfArchived: false,
+            reflowRevision: 1,
+            importedAtMs: PlatformInt64Util.from(900),
+            lastOpenedAtMs: null,
+            currentChapterIndex: null,
+            currentBlockId: null,
+            currentUtf16Offset: null,
+            progressRatio: 0.0,
+            furthestRatio: 0.0,
+            tags: const ['CS'],
+          ),
+        ],
+        shelves: const [
+          ShelfSummary(tagId: 't1', name: 'Physics', colorHex: null, bookCount: 1),
+          ShelfSummary(tagId: 't2', name: 'CS', colorHex: null, bookCount: 1),
+        ],
+        annotations: [
+          LibraryAnnotationItem(
+            annotationId: 'ann-1',
+            bookId: 'b1',
+            bookTitle: 'Quantum Field Theory',
+            bookAuthor: 'A. Zee',
+            kind: AnnotationKind.highlight,
+            chapterIndex: 0,
+            startBlockId: 2,
+            startUtf16: 0,
+            endBlockId: 2,
+            endUtf16: 24,
+            quotedText: 'Fields are operator-valued distributions.',
+            noteMarkdown: 'Key concept for Chapter 1',
+            colorToken: 'amber',
+            sourceAnchorsJson: '[]',
+            createdAtMs: PlatformInt64Util.from(1700000000000),
+            updatedAtHlc: '001-0-dev',
+          ),
         ],
         activeImports: const [
           ActiveImportJob(
@@ -127,7 +172,7 @@ void main() {
     );
   });
 
-  testWidgets('BookshelfLibraryScreen renders hero, tag chips, importing card, and actions sheet', (
+  testWidgets('BookshelfLibraryScreen renders Shelves, Reading Now, Other PDFs, Notes tab, and actions sheet', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
@@ -141,16 +186,19 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('CONTINUE READING'), findsOneWidget);
+    expect(find.text('Shelves'), findsOneWidget);
+    expect(find.text('Reading Now'), findsOneWidget);
+    expect(find.text('Other PDFs'), findsOneWidget);
     expect(find.text('Physics'), findsOneWidget);
     expect(find.text('incoming.pdf'), findsOneWidget);
 
     // Scroll grid card into view before long pressing to open actions sheet
-    final cardTitle = find.text('Quantum Field Theory').last;
+    final cardTitle = find.text('Engineering Compilers').last;
     await tester.ensureVisible(cardTitle);
     await tester.pump();
     await tester.longPress(cardTitle);
     await tester.pumpAndSettle();
+    expect(find.text('Shelves & Folders'), findsOneWidget);
     expect(find.text('Edit Title & Author'), findsOneWidget);
     expect(find.text('Compact Original PDF'), findsOneWidget);
     expect(find.text('Export Clean EPUB 3'), findsOneWidget);
@@ -162,6 +210,15 @@ void main() {
     expect(find.byKey(const ValueKey('edit_book_title_field')), findsOneWidget);
     expect(find.byKey(const ValueKey('edit_book_author_field')), findsOneWidget);
     expect(find.byKey(const ValueKey('save_book_metadata_btn')), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Switch to Notes & Highlights tab and verify highlight + note display
+    await tester.tap(find.text('Notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Notes & Highlights'), findsOneWidget);
+    expect(find.text('Fields are operator-valued distributions.'), findsOneWidget);
+    expect(find.text('Key concept for Chapter 1'), findsOneWidget);
   });
 
   testWidgets('PdfMarginCropCanvas drags edge handle and clamps crop rectangle', (

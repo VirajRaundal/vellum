@@ -48,6 +48,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
   PageController? _pageController;
   bool _hudVisible = false;
   bool _initializedOpenArgs = false;
+  bool _isSyncingPageController = false;
   ActiveTextSelection? _activeSelection;
 
   static const double _minTopReadingMargin = 56.0;
@@ -114,7 +115,12 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
     if (controller == null || !controller.hasClients) return;
     final currentPage = controller.page?.round();
     if (currentPage != targetIndex) {
-      controller.jumpToPage(targetIndex);
+      _isSyncingPageController = true;
+      try {
+        controller.jumpToPage(targetIndex);
+      } finally {
+        _isSyncingPageController = false;
+      }
     }
   }
 
@@ -502,6 +508,22 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<ReaderState>>(
+      readerControllerProvider(_openArgs),
+      (prev, next) {
+        final nextVal = next.valueOrNull;
+        if (nextVal == null) return;
+        final prevVal = prev?.valueOrNull;
+        if (prevVal == null ||
+            prevVal.currentVirtualIndex != nextVal.currentVirtualIndex ||
+            prevVal.virtualPages.length != nextVal.virtualPages.length) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _syncPageController(nextVal.currentVirtualIndex);
+          });
+        }
+      },
+    );
+
     final asyncState = ref.watch(readerControllerProvider(_openArgs));
     final themePalette = ref.watch(typographyProvider).palette;
 
@@ -575,6 +597,7 @@ class _VellumReaderScreenState extends ConsumerState<VellumReaderScreen> {
                               : const VellumPagePhysics()),
                       itemCount: state.virtualPages.length,
                       onPageChanged: (index) async {
+                        if (_isSyncingPageController) return;
                         if (_hudVisible && mounted) {
                           setState(() => _hudVisible = false);
                         }

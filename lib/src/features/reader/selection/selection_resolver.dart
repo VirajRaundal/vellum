@@ -429,10 +429,17 @@ class SelectionResolver {
 
   /// Extracts a clean lookup word when [quotedText] represents a single word.
   static String? extractSingleWord(String quotedText) {
-    final trimmed = quotedText.trim();
+    final trimmed = quotedText
+        .replaceAll(RegExp(r'[\u00AD\u200B-\u200D\uFEFF]'), '')
+        .replaceAll('\uFB00', 'ff')
+        .replaceAll('\uFB01', 'fi')
+        .replaceAll('\uFB02', 'fl')
+        .replaceAll('\uFB03', 'ffi')
+        .replaceAll('\uFB04', 'ffl')
+        .trim();
     if (trimmed.isEmpty || trimmed.contains(RegExp(r'\s'))) return null;
     final cleaned = trimmed.replaceAll(
-      RegExp(r"^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$", unicode: true),
+      RegExp(r"^[^\p{L}\p{N}'’]+|[^\p{L}\p{N}'’]+$", unicode: true),
       '',
     );
     return cleaned.isEmpty ? null : cleaned;

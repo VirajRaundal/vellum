@@ -87,8 +87,103 @@ void main() {
       expect(payload.sourceAnchors.first.rect.x1, closeTo(0.9, 1e-6));
 
       expect(SelectionResolver.extractSingleWord(' "quantum," '), 'quantum');
+      expect(
+        SelectionResolver.extractSingleWord(' “scien\u00ADti\uFB01c.” '),
+        'scientific',
+      );
       expect(SelectionResolver.extractSingleWord('two words'), isNull);
 
+      pool.clear();
+    });
+
+    test('selectWordAtOffset aligns cleanly across clipTop and inline footnote spans', () async {
+      const sentence =
+          'Rosenblatt made a claim.2 That claim turned into an enduring theorem about perceptrons and learning.';
+      const targetWord = 'theorem';
+      final targetStart = sentence.indexOf(targetWord);
+
+      final chapter = ChapterDoc(
+        chapterIndex: 0,
+        title: 'Perceptron',
+        wordCount: 16,
+        blocks: const [
+          ParagraphBlock(
+            id: 1,
+            text:
+                'Filler opening paragraph pushing the second block onto page two cleanly across layout bounds. '
+                'Extra sentences ensure pagination splits comfortably across slices. '
+                'Adding even more prose here to guarantee page boundary splitting in a 220px viewport.',
+          ),
+          ParagraphBlock(
+            id: 2,
+            text: sentence,
+            spans: [
+              InlineSpanDto(
+                start: 24,
+                end: 25,
+                kind: SpanStyleKind.footnoteRef,
+                footnoteId: 'fn_1',
+              ),
+              InlineSpanDto(
+                start: 56,
+                end: 63,
+                kind: SpanStyleKind.italic,
+              ),
+            ],
+          ),
+        ],
+      );
+
+      final pool = TextPainterPool();
+      const settings = TypographySettings(
+        fontSize: 18.0,
+        horizontalMargin: 20.0,
+        textAlign: TextAlign.justify,
+      );
+      final pages = await ChapterPaginator(
+        settings: settings,
+        viewportWidth: 360.0,
+        viewportHeight: 220.0,
+        verticalPadding: 16.0,
+        painterPool: pool,
+      ).paginateAll(chapter);
+
+      PageSlice? targetSlice;
+      TextBlockSlice? targetEl;
+      for (final p in pages) {
+        for (final el in p.elements.whereType<TextBlockSlice>()) {
+          if (el.blockId == 2 &&
+              targetStart >= el.startUtf16 &&
+              targetStart < el.endUtf16) {
+            targetSlice = p;
+            targetEl = el;
+            break;
+          }
+        }
+        if (targetSlice != null) break;
+      }
+
+      expect(targetSlice, isNotNull);
+      final tp = pool.acquire(0, 2);
+      final caret = tp.getOffsetForCaret(
+        TextPosition(offset: targetStart + 2),
+        Rect.zero,
+      );
+      final localPos = Offset(
+        targetEl!.insetLeft + caret.dx + 2,
+        targetEl.yOffset - targetEl.clipTop + caret.dy + 4,
+      );
+      final sel = SelectionResolver.selectWordAtOffset(
+        slice: targetSlice!,
+        chapter: chapter,
+        painterPool: pool,
+        localPosition: localPos,
+        viewportWidth: 360.0,
+      );
+      expect(sel, isNotNull);
+      final payload =
+          SelectionResolver.extractPayload(selection: sel!, chapter: chapter);
+      expect(payload.quotedText.trim(), targetWord);
       pool.clear();
     });
 

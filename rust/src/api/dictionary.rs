@@ -54,10 +54,7 @@ pub fn init_offline_dictionary(dict_db_path: String) -> Result<()> {
 
 #[frb]
 pub fn lookup_offline_word(raw_word: String) -> Result<Option<DictionaryEntry>> {
-    let cleaned: String = raw_word
-        .trim()
-        .trim_matches(|c: char| !c.is_alphabetic() && c != '-' && c != '\'')
-        .to_lowercase();
+    let cleaned = normalize_lookup_word(&raw_word);
     if cleaned.is_empty() {
         return Ok(None);
     }
@@ -67,13 +64,17 @@ pub fn lookup_offline_word(raw_word: String) -> Result<Option<DictionaryEntry>> 
     };
     let conn = dict_mutex.lock().unwrap();
 
-    let lemma_id = find_lemma_id(&conn, &cleaned)
-        .or_else(|| find_inflection_lemma(&conn, &cleaned))
-        .or_else(|| {
-            candidate_english_stems(&cleaned)
-                .into_iter()
-                .find_map(|stem| find_lemma_id(&conn, &stem))
-        });
+    let lemma_id = lookup_lemma_with_variants(&conn, &cleaned).or_else(|| {
+        if cleaned.contains('-') {
+            cleaned
+                .split('-')
+                .map(str::trim)
+                .filter(|part| part.len() >= 2)
+                .find_map(|part| lookup_lemma_with_variants(&conn, part))
+        } else {
+            None
+        }
+    });
 
     let Some(id) = lemma_id else {
         return Ok(None);
@@ -114,6 +115,36 @@ pub fn lookup_offline_word(raw_word: String) -> Result<Option<DictionaryEntry>> 
         etymology,
         senses,
     }))
+}
+
+fn normalize_lookup_word(raw_word: &str) -> String {
+    let mut out = String::with_capacity(raw_word.len());
+    for ch in raw_word.trim().chars() {
+        match ch {
+            '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' => {}
+            '\u{2018}' | '\u{2019}' | '\u{02BC}' => out.push('\''),
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' => out.push('-'),
+            '\u{FB00}' => out.push_str("ff"),
+            '\u{FB01}' => out.push_str("fi"),
+            '\u{FB02}' => out.push_str("fl"),
+            '\u{FB03}' => out.push_str("ffi"),
+            '\u{FB04}' => out.push_str("ffl"),
+            '\u{FB05}' | '\u{FB06}' => out.push_str("st"),
+            _ => out.push(ch),
+        }
+    }
+    out.trim_matches(|c: char| !c.is_alphabetic() && c != '-' && c != '\'')
+        .to_lowercase()
+}
+
+fn lookup_lemma_with_variants(conn: &Connection, cleaned: &str) -> Option<i64> {
+    find_lemma_id(conn, cleaned)
+        .or_else(|| find_inflection_lemma(conn, cleaned))
+        .or_else(|| {
+            candidate_english_stems(cleaned)
+                .into_iter()
+                .find_map(|stem| find_lemma_id(conn, &stem).or_else(|| find_inflection_lemma(conn, &stem)))
+        })
 }
 
 fn find_lemma_id(conn: &Connection, word: &str) -> Option<i64> {

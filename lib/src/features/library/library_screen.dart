@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/library/state/library_controller.dart';
 import 'package:vellum/src/features/library/widgets/global_search_sheet.dart';
+import 'package:vellum/src/features/library/widgets/highlights_library_view.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
 import 'package:vellum/src/features/reader/reader_screen.dart';
 import 'package:vellum/src/rust/storage/catalog.dart';
@@ -21,6 +22,7 @@ class BookshelfLibraryScreen extends ConsumerStatefulWidget {
 
 class _BookshelfLibraryScreenState
     extends ConsumerState<BookshelfLibraryScreen> {
+  int _selectedTabIndex = 0;
   Future<void> _pickAndImportPdfs() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -102,6 +104,29 @@ class _BookshelfLibraryScreenState
               ),
             ),
             Divider(color: palette.mutedForeground.withValues(alpha: 0.16)),
+            ListTile(
+              key: const ValueKey('book_action_shelves'),
+              leading: Icon(Icons.folder_copy_outlined, color: palette.accent),
+              title: Text(
+                'Shelves & Folders',
+                style: TextStyle(color: palette.foreground),
+              ),
+              subtitle: Text(
+                book.tags.isEmpty
+                    ? 'Not in any shelf'
+                    : book.tags.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.mutedForeground,
+                  fontSize: 11.5,
+                ),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _showBookShelvesSheet(context, book, palette);
+              },
+            ),
             ListTile(
               key: const ValueKey('book_action_edit_metadata'),
               leading: Icon(Icons.edit_outlined, color: palette.accent),
@@ -318,20 +343,600 @@ class _BookshelfLibraryScreenState
     }
   }
 
+  Future<void> _showCreateShelfDialog(
+    BuildContext context,
+    VellumThemePalette palette, {
+    String? initialBookIdToAdd,
+    List<String>? currentBookShelves,
+  }) async {
+    final nameController = TextEditingController();
+    try {
+      final createdName = await showDialog<String>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          backgroundColor: palette.hudSurface,
+          title: Text(
+            'New Shelf / Folder',
+            style: TextStyle(color: palette.foreground),
+          ),
+          content: TextField(
+            key: const ValueKey('new_shelf_name_field'),
+            controller: nameController,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            style: TextStyle(color: palette.foreground),
+            decoration: InputDecoration(
+              hintText: 'e.g. Finance, ML Textbooks, Fiction…',
+              hintStyle: TextStyle(color: palette.mutedForeground),
+              labelText: 'Shelf Name',
+              labelStyle: TextStyle(color: palette.mutedForeground),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('confirm_create_shelf_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.accent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                final clean = nameController.text.trim();
+                if (clean.isEmpty) return;
+                Navigator.of(dlgCtx).pop(clean);
+              },
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      );
+      if (createdName != null && context.mounted) {
+        final notifier = ref.read(libraryControllerProvider.notifier);
+        if (initialBookIdToAdd != null) {
+          final merged = <String>{
+            ...?currentBookShelves,
+            createdName,
+          }.toList();
+          await notifier.setBookShelves(initialBookIdToAdd, merged);
+        } else {
+          await notifier.createShelf(createdName);
+        }
+      }
+    } finally {
+      nameController.dispose();
+    }
+  }
+
+  Future<void> _showRenameShelfDialog(
+    BuildContext context,
+    String oldName,
+    VellumThemePalette palette,
+  ) async {
+    final nameController = TextEditingController(text: oldName);
+    try {
+      final nextName = await showDialog<String>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          backgroundColor: palette.hudSurface,
+          title: Text(
+            'Rename Shelf',
+            style: TextStyle(color: palette.foreground),
+          ),
+          content: TextField(
+            controller: nameController,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            style: TextStyle(color: palette.foreground),
+            decoration: InputDecoration(
+              labelText: 'Shelf Name',
+              labelStyle: TextStyle(color: palette.mutedForeground),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.accent,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                final clean = nameController.text.trim();
+                if (clean.isEmpty) return;
+                Navigator.of(dlgCtx).pop(clean);
+              },
+              child: const Text('Rename'),
+            ),
+          ],
+        ),
+      );
+      if (nextName != null && context.mounted) {
+        try {
+          await ref
+              .read(libraryControllerProvider.notifier)
+              .renameShelf(oldName, nextName);
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Could not rename shelf: $e')),
+            );
+          }
+        }
+      }
+    } finally {
+      nameController.dispose();
+    }
+  }
+
+  Future<void> _confirmDeleteShelfDialog(
+    BuildContext context,
+    String shelfName,
+    VellumThemePalette palette,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        backgroundColor: palette.hudSurface,
+        title: Text(
+          'Delete Shelf "$shelfName"?',
+          style: TextStyle(color: palette.foreground),
+        ),
+        content: Text(
+          'Books inside this shelf will stay in your Library.',
+          style: TextStyle(color: palette.mutedForeground),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.redAccent.shade200,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(dlgCtx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await ref.read(libraryControllerProvider.notifier).deleteShelf(shelfName);
+    }
+  }
+
+  Future<void> _showShelfOptionsSheet(
+    BuildContext context,
+    ShelfSummary shelf,
+    VellumThemePalette palette,
+  ) {
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.hudSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            ListTile(
+              leading: Icon(Icons.folder_rounded, color: palette.accent),
+              title: Text(
+                shelf.name,
+                style: TextStyle(
+                  color: palette.foreground,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(
+                '${shelf.bookCount} book${shelf.bookCount == 1 ? '' : 's'}',
+                style: TextStyle(color: palette.mutedForeground, fontSize: 12),
+              ),
+            ),
+            Divider(color: palette.mutedForeground.withValues(alpha: 0.16)),
+            ListTile(
+              leading: Icon(Icons.library_add_outlined, color: palette.accent),
+              title: Text(
+                'Add Books to Shelf',
+                style: TextStyle(color: palette.foreground),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _showAddBooksToShelfDialog(context, shelf.name, palette);
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.edit_outlined, color: palette.accent),
+              title: Text(
+                'Rename Shelf',
+                style: TextStyle(color: palette.foreground),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _showRenameShelfDialog(context, shelf.name, palette);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline_rounded,
+                color: Colors.redAccent.shade200,
+              ),
+              title: Text(
+                'Delete Shelf',
+                style: TextStyle(color: Colors.redAccent.shade200),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _confirmDeleteShelfDialog(context, shelf.name, palette);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showBookShelvesSheet(
+    BuildContext context,
+    BookCatalogItem book,
+    VellumThemePalette palette,
+  ) async {
+    final state = ref.read(libraryControllerProvider).valueOrNull;
+    if (state == null) return;
+    final selected = <String>{...book.tags};
+    final allShelfNames = <String>{
+      for (final s in state.effectiveShelves) s.name,
+      ...book.tags,
+    }.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final newShelfCtrl = TextEditingController();
+
+    try {
+      final confirmed = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: palette.hudSurface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheetState) => SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                14,
+                20,
+                MediaQuery.viewInsetsOf(ctx).bottom + 18,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: palette.mutedForeground.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Shelves for "${book.title}"',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.foreground,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('inline_new_shelf_field'),
+                            controller: newShelfCtrl,
+                            textCapitalization: TextCapitalization.words,
+                            style: TextStyle(color: palette.foreground),
+                            decoration: InputDecoration(
+                              hintText: 'Create new shelf…',
+                              hintStyle:
+                                  TextStyle(color: palette.mutedForeground),
+                              isDense: true,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          key: const ValueKey('inline_add_shelf_btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.accent,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: () {
+                            final name = newShelfCtrl.text.trim();
+                            if (name.isEmpty) return;
+                            setSheetState(() {
+                              if (!allShelfNames.any(
+                                (s) => s.toLowerCase() == name.toLowerCase(),
+                              )) {
+                                allShelfNames.add(name);
+                                allShelfNames.sort(
+                                  (a, b) => a
+                                      .toLowerCase()
+                                      .compareTo(b.toLowerCase()),
+                                );
+                              }
+                              selected.add(name);
+                              newShelfCtrl.clear();
+                            });
+                          },
+                          child: const Text('Add'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: allShelfNames.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 20),
+                              child: Text(
+                                'No shelves yet. Type a name above to create one.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: palette.mutedForeground,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            )
+                          : ListView(
+                              shrinkWrap: true,
+                              children: [
+                                for (final shelfName in allShelfNames)
+                                  CheckboxListTile(
+                                    value: selected.any(
+                                      (s) =>
+                                          s.toLowerCase() ==
+                                          shelfName.toLowerCase(),
+                                    ),
+                                    activeColor: palette.accent,
+                                    title: Text(
+                                      shelfName,
+                                      style:
+                                          TextStyle(color: palette.foreground),
+                                    ),
+                                    secondary: Icon(
+                                      Icons.folder_outlined,
+                                      color: palette.accent,
+                                    ),
+                                    onChanged: (checked) {
+                                      setSheetState(() {
+                                        selected.removeWhere(
+                                          (s) =>
+                                              s.toLowerCase() ==
+                                              shelfName.toLowerCase(),
+                                        );
+                                        if (checked == true) {
+                                          selected.add(shelfName);
+                                        }
+                                      });
+                                    },
+                                  ),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      key: const ValueKey('save_book_shelves_btn'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.accent,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text('Save Shelves'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (confirmed == true && context.mounted) {
+        await ref
+            .read(libraryControllerProvider.notifier)
+            .setBookShelves(book.bookId, selected.toList());
+      }
+    } finally {
+      newShelfCtrl.dispose();
+    }
+  }
+
+  Future<void> _showAddBooksToShelfDialog(
+    BuildContext context,
+    String shelfName,
+    VellumThemePalette palette,
+  ) async {
+    final state = ref.read(libraryControllerProvider).valueOrNull;
+    if (state == null || state.books.isEmpty) return;
+    final membership = <String, bool>{
+      for (final b in state.books)
+        b.bookId: b.tags.any((t) => t.toLowerCase() == shelfName.toLowerCase()),
+    };
+
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: palette.hudSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Books in "$shelfName"',
+                    style: TextStyle(
+                      color: palette.foreground,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final b in state.books)
+                          CheckboxListTile(
+                            value: membership[b.bookId] ?? false,
+                            activeColor: palette.accent,
+                            title: Text(
+                              b.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: palette.foreground),
+                            ),
+                            subtitle: b.author != null
+                                ? Text(
+                                    b.author!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.mutedForeground,
+                                      fontSize: 12,
+                                    ),
+                                  )
+                                : null,
+                            onChanged: (val) => setSheetState(
+                              () => membership[b.bookId] = val == true,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: palette.accent,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('Update Shelf'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (confirmed == true && context.mounted) {
+      final notifier = ref.read(libraryControllerProvider.notifier);
+      for (final b in state.books) {
+        final shouldHave = membership[b.bookId] ?? false;
+        final currentlyHas =
+            b.tags.any((t) => t.toLowerCase() == shelfName.toLowerCase());
+        if (shouldHave == currentlyHas) continue;
+        final nextTags = b.tags
+            .where((t) => t.toLowerCase() != shelfName.toLowerCase())
+            .toList();
+        if (shouldHave) {
+          nextTags.add(shelfName);
+        }
+        await notifier.setBookShelves(b.bookId, nextTags);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final asyncState = ref.watch(libraryControllerProvider);
     final palette = ref.watch(typographyProvider).palette;
+    final annotationCount = asyncState.valueOrNull?.annotations.length ?? 0;
 
     return Scaffold(
       backgroundColor: palette.background,
-      floatingActionButton: FloatingActionButton.extended(
-        key: const ValueKey('import_pdf_fab'),
-        backgroundColor: palette.accent,
-        foregroundColor: Colors.white,
-        onPressed: _pickAndImportPdfs,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Import PDF'),
+      floatingActionButton: _selectedTabIndex == 0
+          ? FloatingActionButton.extended(
+              key: const ValueKey('import_pdf_fab'),
+              backgroundColor: palette.accent,
+              foregroundColor: Colors.white,
+              onPressed: _pickAndImportPdfs,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Import PDF'),
+            )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        key: const ValueKey('vellum_bottom_nav'),
+        selectedIndex: _selectedTabIndex,
+        backgroundColor: palette.hudSurface,
+        indicatorColor: palette.accent.withValues(alpha: 0.16),
+        onDestinationSelected: (idx) => setState(() => _selectedTabIndex = idx),
+        destinations: [
+          NavigationDestination(
+            icon: Icon(
+              Icons.collections_bookmark_outlined,
+              color: palette.mutedForeground,
+            ),
+            selectedIcon: Icon(
+              Icons.collections_bookmark,
+              color: palette.accent,
+            ),
+            label: 'Library',
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: annotationCount > 0,
+              label: Text('$annotationCount'),
+              backgroundColor: palette.accent,
+              child: Icon(
+                Icons.bookmarks_outlined,
+                color: palette.mutedForeground,
+              ),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: annotationCount > 0,
+              label: Text('$annotationCount'),
+              backgroundColor: palette.accent,
+              child: Icon(
+                Icons.bookmarks,
+                color: palette.accent,
+              ),
+            ),
+            label: 'Notes',
+          ),
+        ],
       ),
       body: asyncState.when(
         loading: () => Center(
@@ -344,15 +949,32 @@ class _BookshelfLibraryScreenState
           ),
         ),
         data: (state) {
+          if (_selectedTabIndex == 1) {
+            final controller = ref.read(libraryControllerProvider.notifier);
+            return HighlightsLibraryView(
+              annotations: state.annotations,
+              books: state.books,
+              palette: palette,
+              onOpenAnnotation: (bookId, anchor) =>
+                  _openBook(context, bookId, anchor: anchor),
+              onUpdateAnnotation: controller.updateAnnotationNoteAndColor,
+              onDeleteAnnotation: controller.deleteAnnotation,
+            );
+          }
+
           final width = MediaQuery.sizeOf(context).width;
           final crossAxisCount = width >= 960
               ? 4
               : width >= 640
                   ? 3
                   : 2;
-          final books = state.filteredBooks;
-          final hero = state.continueReadingBook;
-          final totalGridCount = state.activeImports.length + books.length;
+          final readingNow = state.readingNowBooks;
+          final otherBooks = state.bookshelfOtherBooks;
+          final shelves = state.effectiveShelves;
+          final isViewingShelf = state.selectedTag != null;
+          final totalOtherGridCount =
+              (isViewingShelf ? 0 : state.activeImports.length) +
+                  otherBooks.length;
 
           return CustomScrollView(
             slivers: [
@@ -404,54 +1026,291 @@ class _BookshelfLibraryScreenState
                 ],
               ),
 
-              if (hero != null)
+              // Shelves / Folders bar
+              if (state.books.isNotEmpty || shelves.isNotEmpty)
                 SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-                    child: _ContinueReadingHeroCard(
-                      book: hero,
-                      booksRootDir: state.booksRootDir,
-                      palette: palette,
-                      onTap: () => _openBook(context, hero.bookId),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 12, 6),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Shelves',
+                              style: TextStyle(
+                                color: palette.foreground,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            TextButton.icon(
+                              key: const ValueKey('create_shelf_btn'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                foregroundColor: palette.accent,
+                              ),
+                              onPressed: () =>
+                                  _showCreateShelfDialog(context, palette),
+                              icon: const Icon(
+                                Icons.create_new_folder_outlined,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                'New Shelf',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(
+                        height: 44,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: _ShelfFolderChip(
+                                label: 'All Books',
+                                count: state.books.length,
+                                selected: state.selectedTag == null,
+                                palette: palette,
+                                isAllBooks: true,
+                                onTap: () => ref
+                                    .read(libraryControllerProvider.notifier)
+                                    .setSelectedTag(null),
+                              ),
+                            ),
+                            for (final shelf in shelves)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: _ShelfFolderChip(
+                                  label: shelf.name,
+                                  count: shelf.bookCount,
+                                  selected: state.selectedTag?.toLowerCase() ==
+                                      shelf.name.toLowerCase(),
+                                  palette: palette,
+                                  onTap: () => ref
+                                      .read(libraryControllerProvider.notifier)
+                                      .setSelectedTag(shelf.name),
+                                  onLongPress: () => _showShelfOptionsSheet(
+                                    context,
+                                    shelf,
+                                    palette,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (isViewingShelf)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: palette.hudSurface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: palette.mutedForeground
+                                    .withValues(alpha: 0.16),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.folder_open_rounded,
+                                  size: 18,
+                                  color: palette.accent,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    state.selectedTag!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.foreground,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => _showAddBooksToShelfDialog(
+                                    context,
+                                    state.selectedTag!,
+                                    palette,
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: palette.accent,
+                                  ),
+                                  child: const Text('Add Books'),
+                                ),
+                                IconButton(
+                                  tooltip: 'Rename Shelf',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                    color: palette.mutedForeground,
+                                  ),
+                                  onPressed: () => _showRenameShelfDialog(
+                                    context,
+                                    state.selectedTag!,
+                                    palette,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete Shelf',
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: Colors.redAccent.shade200,
+                                  ),
+                                  onPressed: () => _confirmDeleteShelfDialog(
+                                    context,
+                                    state.selectedTag!,
+                                    palette,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
 
-              if (state.allTags.isNotEmpty)
+              // Separate "Reading Now" section
+              if (readingNow.isNotEmpty) ...[
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 44,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Row(
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: FilterChip(
-                            label: const Text('All'),
-                            selected: state.selectedTag == null,
-                            onSelected: (_) => ref
-                                .read(libraryControllerProvider.notifier)
-                                .setSelectedTag(null),
+                        Text(
+                          'Reading Now',
+                          key: const ValueKey('section_reading_now'),
+                          style: TextStyle(
+                            color: palette.foreground,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
                           ),
                         ),
-                        for (final tag in state.allTags)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: FilterChip(
-                              label: Text(tag),
-                              selected: state.selectedTag == tag,
-                              onSelected: (_) => ref
-                                  .read(libraryControllerProvider.notifier)
-                                  .setSelectedTag(tag),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${readingNow.length}',
+                            style: TextStyle(
+                              color: palette.accent,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 148,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: readingNow.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 12),
+                      itemBuilder: (context, index) {
+                        final book = readingNow[index];
+                        return SizedBox(
+                          width: 280,
+                          child: _ContinueReadingHeroCard(
+                            book: book,
+                            booksRootDir: state.booksRootDir,
+                            palette: palette,
+                            onTap: () => _openBook(context, book.bookId),
+                            onLongPress: () =>
+                                _showBookActionsSheet(context, book, palette),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+
+              // Separate "Other PDFs" / "Bookshelf" section
+              if (totalOtherGridCount > 0)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 2),
+                    child: Row(
+                      children: [
+                        Text(
+                          isViewingShelf
+                              ? 'Books in "${state.selectedTag}"'
+                              : (readingNow.isNotEmpty
+                                  ? 'Other PDFs'
+                                  : 'Bookshelf'),
+                          key: const ValueKey('section_other_pdfs'),
+                          style: TextStyle(
+                            color: palette.foreground,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.hudSurface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: palette.mutedForeground
+                                  .withValues(alpha: 0.2),
+                            ),
+                          ),
+                          child: Text(
+                            '$totalOtherGridCount',
+                            style: TextStyle(
+                              color: palette.mutedForeground,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ),
 
-              if (totalGridCount == 0)
+              if (state.books.isEmpty && state.activeImports.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: Center(
@@ -488,7 +1347,45 @@ class _BookshelfLibraryScreenState
                     ),
                   ),
                 )
-              else
+              else if (totalOtherGridCount == 0 && isViewingShelf)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.folder_open_outlined,
+                            size: 48,
+                            color: palette.mutedForeground,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'No books in "${state.selectedTag}" yet',
+                            style: TextStyle(
+                              color: palette.foreground,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _showAddBooksToShelfDialog(
+                              context,
+                              state.selectedTag!,
+                              palette,
+                            ),
+                            icon: const Icon(Icons.library_add_outlined),
+                            label: const Text('Add Books to Shelf'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (totalOtherGridCount > 0)
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
                   sliver: SliverGrid(
@@ -496,18 +1393,19 @@ class _BookshelfLibraryScreenState
                       crossAxisCount: crossAxisCount,
                       mainAxisSpacing: 16,
                       crossAxisSpacing: 14,
-                      childAspectRatio: 0.62,
+                      childAspectRatio: 0.60,
                     ),
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
-                        if (index < state.activeImports.length) {
+                        final importCount =
+                            isViewingShelf ? 0 : state.activeImports.length;
+                        if (index < importCount) {
                           return _ImportingBookCard(
                             job: state.activeImports[index],
                             palette: palette,
                           );
                         }
-                        final book =
-                            books[index - state.activeImports.length];
+                        final book = otherBooks[index - importCount];
                         return _BookGridCard(
                           book: book,
                           booksRootDir: state.booksRootDir,
@@ -517,13 +1415,100 @@ class _BookshelfLibraryScreenState
                               _showBookActionsSheet(context, book, palette),
                         );
                       },
-                      childCount: totalGridCount,
+                      childCount: totalOtherGridCount,
                     ),
                   ),
-                ),
+                )
+              else
+                const SliverPadding(padding: EdgeInsets.only(bottom: 96)),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _ShelfFolderChip extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool selected;
+  final bool isAllBooks;
+  final VellumThemePalette palette;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  const _ShelfFolderChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+    this.isAllBooks = false,
+    this.onLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected
+          ? palette.accent.withValues(alpha: 0.16)
+          : palette.hudSurface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected
+                  ? palette.accent
+                  : palette.mutedForeground.withValues(alpha: 0.2),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isAllBooks
+                    ? Icons.auto_stories_outlined
+                    : (selected ? Icons.folder_rounded : Icons.folder_outlined),
+                size: 16,
+                color: selected ? palette.accent : palette.mutedForeground,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? palette.accent : palette.foreground,
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? palette.accent.withValues(alpha: 0.18)
+                      : palette.background,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    color: selected ? palette.accent : palette.mutedForeground,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -534,12 +1519,14 @@ class _ContinueReadingHeroCard extends StatelessWidget {
   final String booksRootDir;
   final VellumThemePalette palette;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const _ContinueReadingHeroCard({
     required this.book,
     required this.booksRootDir,
     required this.palette,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -555,8 +1542,9 @@ class _ContinueReadingHeroCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
@@ -568,8 +1556,8 @@ class _ContinueReadingHeroCard extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: SizedBox(
-                  width: 66,
-                  height: 94,
+                  width: 68,
+                  height: 100,
                   child: hasCover
                       ? Image(
                           image: ResizeImage(
@@ -581,29 +1569,31 @@ class _ContinueReadingHeroCard extends StatelessWidget {
                       : _FallbackCoverArt(title: book.title, palette: palette),
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'CONTINUE READING',
                       style: TextStyle(
                         color: palette.accent,
-                        fontSize: 10.5,
+                        fontSize: 10,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.8,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     Text(
                       book.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: palette.foreground,
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
+                        height: 1.18,
                       ),
                     ),
                     if (book.author != null) ...[
@@ -614,11 +1604,11 @@ class _ContinueReadingHeroCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: palette.mutedForeground,
-                          fontSize: 12.5,
+                          fontSize: 12,
                         ),
                       ),
                     ],
-                    const SizedBox(height: 10),
+                    const Spacer(),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
@@ -768,6 +1758,47 @@ class _BookGridCard extends StatelessWidget {
                       )
                     else
                       _FallbackCoverArt(title: book.title, palette: palette),
+                    if (book.tags.isNotEmpty)
+                      Positioned(
+                        left: 6,
+                        top: 6,
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 120),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.68),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.folder_rounded,
+                                size: 10,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 3),
+                              Flexible(
+                                child: Text(
+                                  book.tags.length > 1
+                                      ? '${book.tags.first} +${book.tags.length - 1}'
+                                      : book.tags.first,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     if (book.progressRatio > 0.0)
                       Positioned(
                         right: 6,

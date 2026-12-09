@@ -70,5 +70,29 @@ Future<String> readChapterJson(
     RustLib.instance.api.crateApiLibraryReadChapterJson(
         bookDir: bookDir, chapterIndex: chapterIndex);
 
+Future<List<LibraryAnnotationItem>> listAllAnnotations(
+        {String? bookId, String? colorToken, required bool notesOnly}) =>
+    RustLib.instance.api.crateApiLibraryListAllAnnotations(
+        bookId: bookId, colorToken: colorToken, notesOnly: notesOnly);
+
+Future<List<ShelfSummary>> listLibraryShelves() =>
+    RustLib.instance.api.crateApiLibraryListLibraryShelves();
+
+Future<ShelfSummary> createShelf({required String name, String? colorHex}) =>
+    RustLib.instance.api
+        .crateApiLibraryCreateShelf(name: name, colorHex: colorHex);
+
+Future<bool> renameShelf({required String oldName, required String newName}) =>
+    RustLib.instance.api
+        .crateApiLibraryRenameShelf(oldName: oldName, newName: newName);
+
+Future<bool> deleteShelf({required String name}) =>
+    RustLib.instance.api.crateApiLibraryDeleteShelf(name: name);
+
+Future<List<String>> setBookShelves(
+        {required String bookId, required List<String> shelfNames}) =>
+    RustLib.instance.api
+        .crateApiLibrarySetBookShelves(bookId: bookId, shelfNames: shelfNames);
+
 Future<int> mergeCrdtOplog({required List<OplogEntry> entries}) =>
     RustLib.instance.api.crateApiLibraryMergeCrdtOplog(entries: entries);

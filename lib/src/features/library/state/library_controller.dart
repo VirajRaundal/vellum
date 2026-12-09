@@ -10,6 +10,7 @@ import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/api/export.dart' as rust_export;
 import 'package:vellum/src/rust/api/library.dart' as rust_lib;
 import 'package:vellum/src/rust/storage/catalog.dart';
+import 'package:vellum/src/rust/storage/db.dart';
 
 enum LibrarySortMode { recent, title, progress }
 
@@ -67,6 +68,8 @@ class ActiveImportJob {
 @immutable
 class LibraryState {
   final List<BookCatalogItem> books;
+  final List<ShelfSummary> shelves;
+  final List<LibraryAnnotationItem> annotations;
   final List<ActiveImportJob> activeImports;
   final String? selectedTag;
   final LibrarySortMode sortMode;
@@ -74,18 +77,42 @@ class LibraryState {
 
   const LibraryState({
     required this.books,
+    this.shelves = const [],
+    this.annotations = const [],
     required this.activeImports,
     required this.selectedTag,
     required this.sortMode,
     required this.booksRootDir,
   });
 
-  List<String> get allTags {
-    final set = <String>{};
+  List<ShelfSummary> get effectiveShelves {
+    if (shelves.isNotEmpty) return shelves;
+    final counts = <String, int>{};
     for (final b in books) {
-      set.addAll(b.tags);
+      for (final tag in b.tags) {
+        counts[tag] = (counts[tag] ?? 0) + 1;
+      }
     }
-    final list = set.toList()..sort();
+    final names = counts.keys.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return [
+      for (final name in names)
+        ShelfSummary(
+          tagId: name,
+          name: name,
+          colorHex: null,
+          bookCount: counts[name] ?? 0,
+        ),
+    ];
+  }
+
+  List<String> get allTags {
+    final set = <String>{
+      for (final s in shelves) s.name,
+      for (final b in books) ...b.tags,
+    };
+    final list = set.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return list;
   }
 
@@ -104,7 +131,13 @@ class LibraryState {
   List<BookCatalogItem> get filteredBooks {
     final base = selectedTag == null
         ? List<BookCatalogItem>.from(books)
-        : books.where((b) => b.tags.contains(selectedTag)).toList();
+        : books
+            .where(
+              (b) => b.tags.any(
+                (t) => t.toLowerCase() == selectedTag!.toLowerCase(),
+              ),
+            )
+            .toList();
 
     switch (sortMode) {
       case LibrarySortMode.recent:
@@ -123,8 +156,33 @@ class LibraryState {
     return base;
   }
 
+  /// Books actively being read (progress strictly between 0% and 99%).
+  List<BookCatalogItem> get readingNowBooks {
+    if (selectedTag != null) return const [];
+    final active = books
+        .where((b) => b.progressRatio > 0.0 && b.progressRatio < 0.99)
+        .toList();
+    active.sort((a, b) {
+      final aMs = (a.lastOpenedAtMs ?? a.importedAtMs).toInt();
+      final bMs = (b.lastOpenedAtMs ?? b.importedAtMs).toInt();
+      return bMs.compareTo(aMs);
+    });
+    return active;
+  }
+
+  /// Books shown in the main bookshelf grid (excluding Reading Now when in All Books).
+  List<BookCatalogItem> get bookshelfOtherBooks {
+    if (selectedTag != null) return filteredBooks;
+    final readingIds = {for (final b in readingNowBooks) b.bookId};
+    return filteredBooks
+        .where((b) => !readingIds.contains(b.bookId))
+        .toList(growable: false);
+  }
+
   LibraryState copyWith({
     List<BookCatalogItem>? books,
+    List<ShelfSummary>? shelves,
+    List<LibraryAnnotationItem>? annotations,
     List<ActiveImportJob>? activeImports,
     String? selectedTag,
     bool clearSelectedTag = false,
@@ -133,6 +191,8 @@ class LibraryState {
   }) {
     return LibraryState(
       books: books ?? this.books,
+      shelves: shelves ?? this.shelves,
+      annotations: annotations ?? this.annotations,
       activeImports: activeImports ?? this.activeImports,
       selectedTag:
           clearSelectedTag ? null : (selectedTag ?? this.selectedTag),
@@ -165,9 +225,15 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     final booksRootDir = p.join(docsDir.path, 'books');
     await Directory(booksRootDir).create(recursive: true);
 
-    final books = await rust_lib.listLibraryBooks();
+    final results = await Future.wait<dynamic>([
+      rust_lib.listLibraryBooks(),
+      rust_lib.listLibraryShelves(),
+      rust_lib.listAllAnnotations(notesOnly: false),
+    ]);
     return LibraryState(
-      books: books,
+      books: results[0] as List<BookCatalogItem>,
+      shelves: results[1] as List<ShelfSummary>,
+      annotations: results[2] as List<LibraryAnnotationItem>,
       activeImports: const [],
       selectedTag: null,
       sortMode: LibrarySortMode.recent,
@@ -177,9 +243,19 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   Future<void> refreshBooks() async {
     final current = state.valueOrNull;
-    final books = await rust_lib.listLibraryBooks();
+    final results = await Future.wait<dynamic>([
+      rust_lib.listLibraryBooks(),
+      rust_lib.listLibraryShelves(),
+      rust_lib.listAllAnnotations(notesOnly: false),
+    ]);
     if (current != null) {
-      state = AsyncData(current.copyWith(books: books));
+      state = AsyncData(
+        current.copyWith(
+          books: results[0] as List<BookCatalogItem>,
+          shelves: results[1] as List<ShelfSummary>,
+          annotations: results[2] as List<LibraryAnnotationItem>,
+        ),
+      );
     }
   }
 
@@ -320,6 +396,73 @@ class LibraryController extends AsyncNotifier<LibraryState> {
       pdfPath: sourcePdf,
       outPath: sourcePdf,
     );
+  }
+
+  Future<void> createShelf(String name, {String? colorHex}) async {
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    await rust_lib.createShelf(name: clean, colorHex: colorHex);
+    await refreshBooks();
+  }
+
+  Future<void> renameShelf(String oldName, String newName) async {
+    final cleanNew = newName.trim();
+    if (cleanNew.isEmpty) return;
+    final current = state.valueOrNull;
+    final ok = await rust_lib.renameShelf(oldName: oldName, newName: cleanNew);
+    if (ok &&
+        current?.selectedTag != null &&
+        current!.selectedTag!.toLowerCase() == oldName.trim().toLowerCase()) {
+      setSelectedTag(cleanNew);
+    }
+    await refreshBooks();
+  }
+
+  Future<void> deleteShelf(String name) async {
+    final current = state.valueOrNull;
+    await rust_lib.deleteShelf(name: name);
+    if (current?.selectedTag != null &&
+        current!.selectedTag!.toLowerCase() == name.trim().toLowerCase()) {
+      setSelectedTag(null);
+    }
+    await refreshBooks();
+  }
+
+  Future<void> setBookShelves(String bookId, List<String> shelfNames) async {
+    await rust_lib.setBookShelves(bookId: bookId, shelfNames: shelfNames);
+    await refreshBooks();
+  }
+
+  Future<void> updateAnnotationNoteAndColor({
+    required LibraryAnnotationItem item,
+    required String colorToken,
+    String? noteMarkdown,
+  }) async {
+    final trimmedNote = noteMarkdown?.trim();
+    await rust_lib.upsertAnnotation(
+      input: UpsertAnnotationInput(
+        annotationId: item.annotationId,
+        bookId: item.bookId,
+        kind: item.kind,
+        chapterIndex: item.chapterIndex,
+        startBlockId: item.startBlockId,
+        startUtf16: item.startUtf16,
+        endBlockId: item.endBlockId,
+        endUtf16: item.endUtf16,
+        quotedText: item.quotedText,
+        noteMarkdown:
+            (trimmedNote == null || trimmedNote.isEmpty) ? null : trimmedNote,
+        colorToken: colorToken,
+        sourceAnchorsJson: item.sourceAnchorsJson,
+        createdAtMs: item.createdAtMs,
+      ),
+    );
+    await refreshBooks();
+  }
+
+  Future<void> deleteAnnotation(String annotationId) async {
+    await rust_lib.deleteAnnotationTombstone(annotationId: annotationId);
+    await refreshBooks();
   }
 
   Future<void> _cleanupTempPickerCache(String sourcePath) async {

@@ -98,6 +98,113 @@ class BookCatalogItem {
           tags == other.tags;
 }
 
+class LibraryAnnotationItem {
+  final String annotationId;
+  final String bookId;
+  final String bookTitle;
+  final String? bookAuthor;
+  final AnnotationKind kind;
+  final int chapterIndex;
+  final int startBlockId;
+  final int startUtf16;
+  final int endBlockId;
+  final int endUtf16;
+  final String quotedText;
+  final String? noteMarkdown;
+  final String colorToken;
+  final String sourceAnchorsJson;
+  final PlatformInt64 createdAtMs;
+  final String updatedAtHlc;
+
+  const LibraryAnnotationItem({
+    required this.annotationId,
+    required this.bookId,
+    required this.bookTitle,
+    this.bookAuthor,
+    required this.kind,
+    required this.chapterIndex,
+    required this.startBlockId,
+    required this.startUtf16,
+    required this.endBlockId,
+    required this.endUtf16,
+    required this.quotedText,
+    this.noteMarkdown,
+    required this.colorToken,
+    required this.sourceAnchorsJson,
+    required this.createdAtMs,
+    required this.updatedAtHlc,
+  });
+
+  @override
+  int get hashCode =>
+      annotationId.hashCode ^
+      bookId.hashCode ^
+      bookTitle.hashCode ^
+      bookAuthor.hashCode ^
+      kind.hashCode ^
+      chapterIndex.hashCode ^
+      startBlockId.hashCode ^
+      startUtf16.hashCode ^
+      endBlockId.hashCode ^
+      endUtf16.hashCode ^
+      quotedText.hashCode ^
+      noteMarkdown.hashCode ^
+      colorToken.hashCode ^
+      sourceAnchorsJson.hashCode ^
+      createdAtMs.hashCode ^
+      updatedAtHlc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryAnnotationItem &&
+          runtimeType == other.runtimeType &&
+          annotationId == other.annotationId &&
+          bookId == other.bookId &&
+          bookTitle == other.bookTitle &&
+          bookAuthor == other.bookAuthor &&
+          kind == other.kind &&
+          chapterIndex == other.chapterIndex &&
+          startBlockId == other.startBlockId &&
+          startUtf16 == other.startUtf16 &&
+          endBlockId == other.endBlockId &&
+          endUtf16 == other.endUtf16 &&
+          quotedText == other.quotedText &&
+          noteMarkdown == other.noteMarkdown &&
+          colorToken == other.colorToken &&
+          sourceAnchorsJson == other.sourceAnchorsJson &&
+          createdAtMs == other.createdAtMs &&
+          updatedAtHlc == other.updatedAtHlc;
+}
+
+class ShelfSummary {
+  final String tagId;
+  final String name;
+  final String? colorHex;
+  final int bookCount;
+
+  const ShelfSummary({
+    required this.tagId,
+    required this.name,
+    this.colorHex,
+    required this.bookCount,
+  });
+
+  @override
+  int get hashCode =>
+      tagId.hashCode ^ name.hashCode ^ colorHex.hashCode ^ bookCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShelfSummary &&
+          runtimeType == other.runtimeType &&
+          tagId == other.tagId &&
+          name == other.name &&
+          colorHex == other.colorHex &&
+          bookCount == other.bookCount;
+}
+
 class StoredHighlight {
   final String annotationId;
   final String bookId;
