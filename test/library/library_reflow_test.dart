@@ -230,6 +230,18 @@ void main() {
       lessThan(tester.getTopLeft(find.byKey(const ValueKey('shelf_chip_Physics'))).dx),
     );
 
+    // Dragging the shelves strip horizontally scrolls "All Books" too.
+    await tester.drag(
+      find.byKey(const ValueKey('shelves_scroll_view')),
+      const Offset(-80, 0),
+    );
+    await tester.pump();
+    final scrollView = tester.widget<CustomScrollView>(
+      find.byKey(const ValueKey('shelves_scroll_view')),
+    );
+    expect(scrollView.scrollDirection, Axis.horizontal);
+    expect(scrollView.slivers.length, 3);
+
     // Scroll grid card into view before long pressing to open actions sheet
     final cardTitle = find.text('Engineering Compilers').last;
     await tester.ensureVisible(cardTitle);

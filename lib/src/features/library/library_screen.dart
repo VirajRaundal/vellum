@@ -255,70 +255,70 @@ class _BookshelfLibraryScreenState
                 ),
                 SizedBox(
                   height: 44,
-                  child: Row(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 16, right: 8),
-                        child: _ShelfFolderChip(
-                          key: const ValueKey('shelf_chip_all'),
-                          label: 'All Books',
-                          count: state.books.length,
-                          selected: activeShelf == null,
-                          palette: palette,
-                          isAllBooks: true,
-                          onTap: () => ref
-                              .read(libraryControllerProvider.notifier)
-                              .setSelectedTag(null),
+                  child: CustomScrollView(
+                    key: const ValueKey('shelves_scroll_view'),
+                    scrollDirection: Axis.horizontal,
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 16, right: 8),
+                          child: _ShelfFolderChip(
+                            key: const ValueKey('shelf_chip_all'),
+                            label: 'All Books',
+                            count: state.books.length,
+                            selected: activeShelf == null,
+                            palette: palette,
+                            isAllBooks: true,
+                            onTap: () => ref
+                                .read(libraryControllerProvider.notifier)
+                                .setSelectedTag(null),
+                          ),
                         ),
                       ),
-                      Expanded(
-                        child: ReorderableListView.builder(
-                          key: const ValueKey('shelves_reorder_list'),
-                          scrollDirection: Axis.horizontal,
-                          buildDefaultDragHandles: false,
-                          padding: const EdgeInsets.only(right: 16),
-                          itemCount: shelves.length,
-                          onReorderStart: (_) => HapticFeedback.mediumImpact(),
-                          onReorderItem: (oldIndex, newIndex) => ref
-                              .read(libraryControllerProvider.notifier)
-                              .reorderShelves(oldIndex, newIndex),
-                          proxyDecorator: (child, index, animation) =>
-                              AnimatedBuilder(
-                            animation: animation,
-                            builder: (_, c) => Transform.scale(
-                              scale: 1.04,
-                              child: Material(
-                                color: Colors.transparent,
-                                elevation: 6,
-                                borderRadius: BorderRadius.circular(14),
-                                child: c,
+                      SliverReorderableList(
+                        key: const ValueKey('shelves_reorder_list'),
+                        itemCount: shelves.length,
+                        onReorderStart: (_) => HapticFeedback.mediumImpact(),
+                        onReorderItem: (oldIndex, newIndex) => ref
+                            .read(libraryControllerProvider.notifier)
+                            .reorderShelves(oldIndex, newIndex),
+                        proxyDecorator: (child, index, animation) =>
+                            AnimatedBuilder(
+                          animation: animation,
+                          builder: (_, c) => Transform.scale(
+                            scale: 1.04,
+                            child: Material(
+                              color: Colors.transparent,
+                              elevation: 6,
+                              borderRadius: BorderRadius.circular(14),
+                              child: c,
+                            ),
+                          ),
+                          child: child,
+                        ),
+                        itemBuilder: (context, index) {
+                          final shelf = shelves[index];
+                          return ReorderableDelayedDragStartListener(
+                            key: ValueKey('shelf_item_${shelf.name}'),
+                            index: index,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: _ShelfFolderChip(
+                                key: ValueKey('shelf_chip_${shelf.name}'),
+                                label: shelf.name,
+                                count: shelf.bookCount,
+                                selected: activeShelf?.toLowerCase() ==
+                                    shelf.name.toLowerCase(),
+                                palette: palette,
+                                onTap: () => ref
+                                    .read(libraryControllerProvider.notifier)
+                                    .setSelectedTag(shelf.name),
                               ),
                             ),
-                            child: child,
-                          ),
-                          itemBuilder: (context, index) {
-                            final shelf = shelves[index];
-                            return ReorderableDelayedDragStartListener(
-                              key: ValueKey('shelf_item_${shelf.name}'),
-                              index: index,
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: _ShelfFolderChip(
-                                  key: ValueKey('shelf_chip_${shelf.name}'),
-                                  label: shelf.name,
-                                  count: shelf.bookCount,
-                                  selected: activeShelf?.toLowerCase() ==
-                                      shelf.name.toLowerCase(),
-                                  palette: palette,
-                                  onTap: () => ref
-                                      .read(libraryControllerProvider.notifier)
-                                      .setSelectedTag(shelf.name),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                          );
+                        },
                       ),
+                      const SliverToBoxAdapter(child: SizedBox(width: 8)),
                     ],
                   ),
                 ),
