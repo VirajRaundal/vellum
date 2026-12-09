@@ -221,12 +221,25 @@ class _HighlightsLibraryViewState extends State<HighlightsLibraryView> {
                   padding: const EdgeInsets.only(right: 8),
                   child: FilterChip(
                     key: const ValueKey('notes_filter_with_notes'),
+                    showCheckmark: false,
+                    selectedColor: palette.accent.withValues(alpha: 0.16),
+                    side: BorderSide(
+                      color: _notesOnly
+                          ? palette.accent
+                          : palette.mutedForeground.withValues(alpha: 0.25),
+                    ),
                     avatar: Icon(
                       Icons.sticky_note_2_outlined,
                       size: 16,
                       color: _notesOnly ? palette.accent : palette.mutedForeground,
                     ),
-                    label: const Text('With Notes'),
+                    label: Text(
+                      'With Notes',
+                      style: TextStyle(
+                        color: _notesOnly ? palette.accent : palette.foreground,
+                        fontWeight: _notesOnly ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
                     selected: _notesOnly,
                     onSelected: (v) => setState(() => _notesOnly = v),
                   ),
@@ -275,6 +288,14 @@ class _HighlightsLibraryViewState extends State<HighlightsLibraryView> {
                     padding: const EdgeInsets.only(right: 8),
                     child: FilterChip(
                       key: ValueKey('notes_color_${token.token}'),
+                      showCheckmark: false,
+                      selectedColor:
+                          token.swatch(palette.isDark).withValues(alpha: 0.18),
+                      side: BorderSide(
+                        color: _selectedColor == token
+                            ? token.swatch(palette.isDark)
+                            : palette.mutedForeground.withValues(alpha: 0.25),
+                      ),
                       avatar: Container(
                         width: 12,
                         height: 12,
@@ -283,7 +304,15 @@ class _HighlightsLibraryViewState extends State<HighlightsLibraryView> {
                           color: token.swatch(palette.isDark),
                         ),
                       ),
-                      label: Text(token.label),
+                      label: Text(
+                        token.label,
+                        style: TextStyle(
+                          color: palette.foreground,
+                          fontWeight: _selectedColor == token
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
                       selected: _selectedColor == token,
                       onSelected: (selected) => setState(
                         () => _selectedColor = selected ? token : null,
