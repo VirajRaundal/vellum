@@ -76,6 +76,19 @@ pub fn compile_chapters_and_manifest(
     config: &ChapterSplitConfig,
 ) -> CompiledBook {
     if annotated.is_empty() {
+        let placeholder = ChapterDoc {
+            chapter_index: 0,
+            title: meta.title.clone(),
+            word_count: 0,
+            blocks: vec![SemanticBlock::Paragraph {
+                id: 1,
+                text: "Preparing readable text for this PDF...\n\nIf this PDF is scanned, vector-outlined, or copy-protected, offline text recognition will extract readable pages automatically in the background. You can also two-finger tap anywhere to open X-Ray Source Peek and view the original PDF pages immediately.".to_string(),
+                spans: Vec::new(),
+                indent: false,
+                source_map: Vec::new(),
+            }],
+            footnotes: HashMap::new(),
+        };
         return CompiledBook {
             manifest: BookManifest {
                 schema_version: 1,
@@ -88,9 +101,15 @@ pub fn compile_chapters_and_manifest(
                 strategy_used: SplitStrategyUsed::Tier3MonolithicChunks,
                 reflow_config: ReflowConfig::default(),
                 toc: Vec::new(),
-                chapters: Vec::new(),
+                chapters: vec![ChapterMeta {
+                    chapter_index: 0,
+                    title: "Preparing Book".to_string(),
+                    word_count: 0,
+                    start_source_page: 0,
+                    file_name: "ch_0001.json.zst".to_string(),
+                }],
             },
-            chapters: Vec::new(),
+            chapters: vec![placeholder],
         };
     }
 
@@ -922,5 +941,27 @@ mod tests {
         assert_eq!(ceiling_book.chapters[0].title, "CHAPTER 1");
         assert_eq!(ceiling_book.chapters[1].title, "CHAPTER 1 (Part 2)");
         assert_eq!(ceiling_book.chapters[2].title, "CHAPTER 1 (Part 3)");
+
+        let empty_compiled = compile_chapters_and_manifest(
+            BookMetadataInput {
+                book_id: "empty-bk".into(),
+                title: "Scanned Book".into(),
+                author: None,
+                language: "en".into(),
+                total_source_pages: 4,
+            },
+            Vec::new(),
+            &[],
+            &HashMap::new(),
+            &ProfileHints {
+                body_font_pt: 11.0,
+                body_leading_norm: 0.022,
+                page_center_x: 0.5,
+            },
+            &ChapterSplitConfig::default(),
+        );
+        assert_eq!(empty_compiled.chapters.len(), 1);
+        assert_eq!(empty_compiled.manifest.chapters.len(), 1);
+        assert_eq!(empty_compiled.manifest.total_words, 0);
     }
 }

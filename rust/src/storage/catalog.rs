@@ -134,6 +134,30 @@ pub fn upsert_imported_book(db: &VellumDb, input: &ImportBookInput) -> Result<St
     let stamp = db.next_stamp();
     db.with_writer(|conn| {
         let tx = conn.transaction()?;
+        // Never revive a soft-deleted row whose `books/{old_id}/` folder was wiped on deletion.
+        if let Some(old_deleted_id) = tx
+            .query_row(
+                "SELECT book_id FROM books WHERE content_sha256 = ?1 AND deleted_at_hlc IS NOT NULL",
+                params![input.content_sha256],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            tx.execute(
+                "DELETE FROM blocks_fts
+                 WHERE rowid IN (SELECT doc_id FROM block_fts_meta WHERE book_id = ?1)",
+                params![old_deleted_id],
+            )?;
+            tx.execute(
+                "DELETE FROM block_fts_meta WHERE book_id = ?1",
+                params![old_deleted_id],
+            )?;
+            tx.execute(
+                "DELETE FROM books WHERE book_id = ?1",
+                params![old_deleted_id],
+            )?;
+        }
+
         tx.execute(
             "INSERT INTO books (
                  book_id, content_sha256, title, author, language,
@@ -209,6 +233,30 @@ pub fn record_reflow_recompile(
         )?;
         tx.commit()?;
         Ok(rev)
+    })
+}
+
+pub fn record_repaired_book_stats(
+    db: &VellumDb,
+    book_id: &str,
+    title: &str,
+    author: Option<&str>,
+    total_chapters: u32,
+    total_words: u32,
+) -> Result<()> {
+    let stamp = db.next_stamp();
+    db.with_writer(|conn| {
+        conn.execute(
+            "UPDATE books
+             SET title = ?1,
+                 author = COALESCE(?2, author),
+                 total_chapters = ?3,
+                 total_words = ?4,
+                 updated_at_hlc = ?5
+             WHERE book_id = ?6 AND deleted_at_hlc IS NULL",
+            params![title, author, total_chapters, total_words, stamp, book_id],
+        )?;
+        Ok(())
     })
 }
 
@@ -1049,6 +1097,26 @@ mod tests {
         assert_eq!(all_anns.len(), 1);
         assert_eq!(all_anns[0].book_title, "Types & Languages");
         assert!(list_all_annotations(&db, None, None, true)?.is_empty());
+
+        // Re-importing the same content hash after soft delete must use the new book_id.
+        assert!(soft_delete_book(&db, "bk-2")?);
+        let reimported_id = upsert_imported_book(
+            &db,
+            &ImportBookInput {
+                book_id: "bk-2-reimported".into(),
+                content_sha256: "cafebabe".into(),
+                title: "Types & Languages".into(),
+                author: Some("B. Pierce".into()),
+                language: "en".into(),
+                total_source_pages: 50,
+                total_chapters: 3,
+                total_words: 10_000,
+                cover_rel_path: Some("cover.jpg".into()),
+                source_pdf_archived: false,
+                reflow_config_json: "{}".into(),
+            },
+        )?;
+        assert_eq!(reimported_id, "bk-2-reimported");
 
         cleanup_db(&db_path);
         Ok(())

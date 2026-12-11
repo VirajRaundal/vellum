@@ -7,8 +7,9 @@ import '../frb_generated.dart';
 import '../pipeline/ocr_ingest.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `apply_saved_ocr_overlay`, `extract_cached_geometry_from_pdf`, `load_saved_ocr_overlay`, `save_ocr_overlay`, `sha256_streaming_64kb`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `adopt_matching_orphan_dir`, `apply_saved_ocr_overlay`, `collect_unowned_book_dirs`, `extract_cached_geometry_from_pdf`, `is_raw_slug_title`, `load_saved_ocr_overlay`, `repair_single_book_entry`, `save_ocr_overlay`, `sha256_streaming_64kb`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OrphanBundleDir`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
 Future<void> initDehyphenDictionary({required String fstZstPath}) =>
     RustLib.instance.api
@@ -38,6 +39,19 @@ Future<int> commitOcrBatchAndRecompile(
         booksRootDir: booksRootDir,
         batch: batch,
         triggerIncrementalCompile: triggerIncrementalCompile);
+
+/// Repairs previously imported book bundles affected by missing directories (re-import after
+/// tombstone), garbled encrypted `/Info` titles, raw filename slugs, TeX `OT1` encoding issues,
+/// or zero-word protected PDFs that need offline OCR.
+Future<List<RepairedBookTask>> repairLibraryBundles(
+        {required String booksRootDir}) =>
+    RustLib.instance.api
+        .crateApiEngineRepairLibraryBundles(booksRootDir: booksRootDir);
+
+Future<bool> ensureBookBundleReady(
+        {required String bookId, required String booksRootDir}) =>
+    RustLib.instance.api.crateApiEngineEnsureBookBundleReady(
+        bookId: bookId, booksRootDir: booksRootDir);
 
 class ImportProgress {
   final String stage;
@@ -71,5 +85,30 @@ class ImportProgress {
           currentPage == other.currentPage &&
           totalPages == other.totalPages &&
           bookId == other.bookId &&
+          pendingOcrPages == other.pendingOcrPages;
+}
+
+class RepairedBookTask {
+  final String bookId;
+  final bool needsCover;
+  final Uint32List pendingOcrPages;
+
+  const RepairedBookTask({
+    required this.bookId,
+    required this.needsCover,
+    required this.pendingOcrPages,
+  });
+
+  @override
+  int get hashCode =>
+      bookId.hashCode ^ needsCover.hashCode ^ pendingOcrPages.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RepairedBookTask &&
+          runtimeType == other.runtimeType &&
+          bookId == other.bookId &&
+          needsCover == other.needsCover &&
           pendingOcrPages == other.pendingOcrPages;
 }

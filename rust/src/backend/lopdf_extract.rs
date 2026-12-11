@@ -14,12 +14,23 @@ pub struct LopdfBackend {
     pdf_path: PathBuf,
     doc: Document,
     page_ids: Vec<ObjectId>,
+    decryption_failed: bool,
 }
 
 impl LopdfBackend {
     pub fn open(pdf_path: &Path) -> Result<Self> {
-        let doc = Document::load(pdf_path)
+        let mut doc = Document::load(pdf_path)
             .with_context(|| format!("lopdf failed opening {}", pdf_path.display()))?;
+        let mut decryption_failed = false;
+        if doc.is_encrypted() {
+            if let Err(err) = doc.decrypt("") {
+                eprintln!(
+                    "[vellum] lopdf empty-password decrypt skipped for {}: {err}",
+                    pdf_path.display()
+                );
+                decryption_failed = true;
+            }
+        }
         let pages_map = doc.get_pages();
         let mut ordered: Vec<(u32, ObjectId)> = pages_map.into_iter().collect();
         ordered.sort_by_key(|(num, _)| *num);
@@ -28,6 +39,7 @@ impl LopdfBackend {
             pdf_path: pdf_path.to_path_buf(),
             doc,
             page_ids,
+            decryption_failed,
         })
     }
 
@@ -39,32 +51,39 @@ impl LopdfBackend {
         &self.pdf_path
     }
 
+    pub fn decryption_failed(&self) -> bool {
+        self.decryption_failed
+    }
+
     pub fn extract_title_and_author(&self, fallback_title: &str) -> (String, Option<String>) {
+        let fallback = clean_human_title(fallback_title);
+        if self.decryption_failed {
+            return (fallback, None);
+        }
+
         let mut title = None;
         let mut author = None;
 
         if let Ok(info_obj) = self.doc.trailer.get(b"Info") {
             if let Some(info_dict) = resolve_dict(&self.doc, info_obj) {
                 if let Ok(t_obj) = info_dict.get(b"Title") {
-                    if let Some(s) = decode_pdf_text_string(&self.doc, t_obj) {
-                        let trimmed = s.trim().to_string();
-                        if !trimmed.is_empty() {
-                            title = Some(trimmed);
-                        }
+                    if let Some(s) = decode_pdf_text_string(&self.doc, t_obj)
+                        .and_then(|raw| sanitize_metadata_text(&raw, true))
+                    {
+                        title = Some(clean_human_title(&s));
                     }
                 }
                 if let Ok(a_obj) = info_dict.get(b"Author") {
-                    if let Some(s) = decode_pdf_text_string(&self.doc, a_obj) {
-                        let trimmed = s.trim().to_string();
-                        if !trimmed.is_empty() {
-                            author = Some(trimmed);
-                        }
+                    if let Some(s) = decode_pdf_text_string(&self.doc, a_obj)
+                        .and_then(|raw| sanitize_metadata_text(&raw, false))
+                    {
+                        author = Some(s);
                     }
                 }
             }
         }
 
-        (title.unwrap_or_else(|| fallback_title.to_string()), author)
+        (title.unwrap_or(fallback), author)
     }
 }
 
@@ -74,6 +93,9 @@ impl PdfBackend for LopdfBackend {
     }
 
     fn extract_outline(&self) -> Result<Vec<OutlineEntry>> {
+        if self.decryption_failed {
+            return Ok(Vec::new());
+        }
         extract_outline_from_doc(&self.doc, &self.page_ids)
     }
 
@@ -82,6 +104,20 @@ impl PdfBackend for LopdfBackend {
             .page_ids
             .get(page_index as usize)
             .with_context(|| format!("Page index {page_index} out of bounds"))?;
+        if self.decryption_failed {
+            let (_, _, box_w, box_h) = read_page_box(&self.doc, page_id);
+            return Ok(RawPage {
+                page_index,
+                width_pt: box_w.abs().max(1.0),
+                height_pt: box_h.abs().max(1.0),
+                spans: Vec::new(),
+                horizontal_rules: Vec::new(),
+                images: Vec::new(),
+                paths: Vec::new(),
+                max_image_coverage: 0.0,
+                origin: PageOrigin::DigitalPdf,
+            });
+        }
         extract_raw_page_from_doc(&self.doc, page_index, page_id)
     }
 }
@@ -143,19 +179,18 @@ fn walk_outline_siblings(
         };
 
         if let Ok(title_obj) = dict.get(b"Title") {
-            if let Some(raw_title) = decode_pdf_text_string(doc, title_obj) {
-                let title = raw_title.trim().to_string();
-                if !title.is_empty() {
-                    if let Some((page_idx, y_norm)) =
-                        resolve_outline_dest(doc, dict, page_lookup, named_dests)
-                    {
-                        out.push(OutlineEntry {
-                            title,
-                            level,
-                            page_index: page_idx,
-                            dest_y_norm: y_norm,
-                        });
-                    }
+            if let Some(title) = decode_pdf_text_string(doc, title_obj)
+                .and_then(|raw| sanitize_metadata_text(&raw, false))
+            {
+                if let Some((page_idx, y_norm)) =
+                    resolve_outline_dest(doc, dict, page_lookup, named_dests)
+                {
+                    out.push(OutlineEntry {
+                        title,
+                        level,
+                        page_index: page_idx,
+                        dest_y_norm: y_norm,
+                    });
                 }
             }
         }
@@ -1085,7 +1120,7 @@ fn parse_font_info(doc: &Document, dict: &Dictionary) -> PdfFontInfo {
         .map(|bytes| parse_tounicode_cmap(&bytes))
         .unwrap_or_default();
 
-    let (code_table, is_identity) = resolve_font_encoding(doc, dict);
+    let (code_table, is_identity) = resolve_font_encoding(doc, dict, &base_font);
     let is_two_byte = subtype == b"Type0" || is_identity || cmap_two_byte;
     let widths = resolve_font_widths(doc, dict, subtype, &mut missing_width);
 
@@ -1123,23 +1158,57 @@ fn apply_font_descriptor(
     }
 }
 
-fn resolve_font_encoding(doc: &Document, dict: &Dictionary) -> (HashMap<u8, char>, bool) {
+fn resolve_font_encoding(
+    doc: &Document,
+    dict: &Dictionary,
+    base_font: &str,
+) -> (HashMap<u8, char>, bool) {
     let encoding_obj = dict.get(b"Encoding").ok();
     let encoding_name = encoding_obj.and_then(|o| o.as_name().ok());
     let is_identity = matches!(encoding_name, Some(b"Identity-H") | Some(b"Identity-V"));
+    let tex_ot1 = is_tex_ot1_font(base_font);
     let mut code_table = match encoding_name {
         Some(b"MacRomanEncoding") => mac_roman_map(),
+        Some(b"StandardEncoding") => standard_encoding_map(),
+        Some(b"WinAnsiEncoding") => win_ansi_map(),
+        None if tex_ot1 => tex_ot1_map(),
         _ => win_ansi_map(),
     };
     if let Some(enc_dict) = encoding_obj.and_then(|o| resolve_dict(doc, o)) {
-        if enc_dict.get(b"BaseEncoding").ok().and_then(|o| o.as_name().ok()) == Some(b"MacRomanEncoding") {
-            code_table = mac_roman_map();
+        match enc_dict.get(b"BaseEncoding").ok().and_then(|o| o.as_name().ok()) {
+            Some(b"MacRomanEncoding") => code_table = mac_roman_map(),
+            Some(b"StandardEncoding") => code_table = standard_encoding_map(),
+            Some(b"WinAnsiEncoding") => code_table = win_ansi_map(),
+            None if tex_ot1 => code_table = tex_ot1_map(),
+            _ => {}
         }
         if let Some(diffs) = enc_dict.get(b"Differences").ok().and_then(|o| resolve_array(doc, o)) {
             apply_encoding_differences(diffs, &mut code_table);
         }
     }
     (code_table, is_identity)
+}
+
+fn is_tex_ot1_font(base_font: &str) -> bool {
+    let bare = base_font
+        .split_once('+')
+        .map(|(_, rest)| rest)
+        .unwrap_or(base_font)
+        .to_ascii_lowercase();
+    if bare.starts_with("cmtt")
+        || bare.starts_with("sftt")
+        || bare.starts_with("cmmi")
+        || bare.starts_with("cmsy")
+        || bare.starts_with("cmex")
+    {
+        return false;
+    }
+    [
+        "cmr", "cmbx", "cmti", "cmsl", "cmss", "cmcsc", "sfrm", "sfbx", "sfti", "sfsl", "sfss",
+        "sfcc",
+    ]
+    .iter()
+    .any(|p| bare.starts_with(p))
 }
 
 fn resolve_font_widths(
@@ -1232,12 +1301,30 @@ fn decode_and_measure(font: &PdfFontInfo, bytes: &[u8], gs: &GraphicsState) -> (
 }
 
 fn normalize_pdf_glyph_str(s: &str) -> String {
-    if !s.contains('\t') && !s.contains('\u{00A0}') {
+    let needs_norm = s.chars().any(|c| {
+        matches!(
+            c,
+            '\t' | '\u{00A0}' | '\u{FB00}'..='\u{FB06}'
+        )
+    });
+    if !needs_norm {
         return s.to_string();
     }
-    s.chars()
-        .map(|c| if c == '\t' || c == '\u{00A0}' { ' ' } else { c })
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\t' | '\u{00A0}' => out.push(' '),
+            '\u{FB00}' => out.push_str("ff"),
+            '\u{FB01}' => out.push_str("fi"),
+            '\u{FB02}' => out.push_str("fl"),
+            '\u{FB03}' => out.push_str("ffi"),
+            '\u{FB04}' => out.push_str("ffl"),
+            '\u{FB05}' => out.push_str("ft"),
+            '\u{FB06}' => out.push_str("st"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn parse_cid_widths(doc: &Document, w_arr: &[Object], out: &mut HashMap<u32, f32>) {
@@ -1451,13 +1538,146 @@ fn glyph_name_to_char(name: &[u8]) -> Option<char> {
         "emdash" => Some('\u{2014}'),
         "bullet" => Some('\u{2022}'),
         "ellipsis" => Some('\u{2026}'),
-        "fi" => Some('\u{FB01}'),
-        "fl" => Some('\u{FB02}'),
-        "ff" => Some('\u{FB00}'),
-        "ffi" => Some('\u{FB03}'),
-        "ffl" => Some('\u{FB04}'),
+        "exclamdown" => Some('¡'),
+        "questiondown" => Some('¿'),
+        "ae" => Some('æ'),
+        "AE" => Some('Æ'),
+        "oe" => Some('œ'),
+        "OE" => Some('Œ'),
+        "oslash" => Some('ø'),
+        "Oslash" => Some('Ø'),
+        "germandbls" => Some('ß'),
+        "dotlessi" => Some('ı'),
+        "guilsinglleft" => Some('‹'),
+        "guilsinglright" => Some('›'),
+        "guillemotleft" => Some('«'),
+        "guillemotright" => Some('»'),
+        "quotedblbase" => Some('„'),
+        "quotesinglbase" => Some('‚'),
+        "dagger" => Some('†'),
+        "daggerdbl" => Some('‡'),
+        "section" => Some('§'),
+        "paragraph" => Some('¶'),
+        "copyright" => Some('©'),
+        "registered" => Some('®'),
+        "trademark" => Some('™'),
+        "degree" => Some('°'),
+        "plusminus" => Some('±'),
+        "multiply" => Some('×'),
+        "divide" => Some('÷'),
+        "onehalf" => Some('½'),
+        "onequarter" => Some('¼'),
+        "threequarters" => Some('¾'),
+        "fi" | "f_i" => Some('\u{FB01}'),
+        "fl" | "f_l" => Some('\u{FB02}'),
+        "ff" | "f_f" => Some('\u{FB00}'),
+        "ffi" | "f_f_i" => Some('\u{FB03}'),
+        "ffl" | "f_f_l" => Some('\u{FB04}'),
         _ => None,
     }
+}
+
+fn tex_ot1_map() -> HashMap<u8, char> {
+    let mut map = HashMap::with_capacity(128);
+    const OT1_LOW: &[(u8, char)] = &[
+        (0x00, 'Γ'),
+        (0x01, 'Δ'),
+        (0x02, 'Θ'),
+        (0x03, 'Λ'),
+        (0x04, 'Ξ'),
+        (0x05, 'Π'),
+        (0x06, 'Σ'),
+        (0x07, 'Υ'),
+        (0x08, 'Φ'),
+        (0x09, 'Ψ'),
+        (0x0A, 'Ω'),
+        (0x0B, '\u{FB00}'),
+        (0x0C, '\u{FB01}'),
+        (0x0D, '\u{FB02}'),
+        (0x0E, '\u{FB03}'),
+        (0x0F, '\u{FB04}'),
+        (0x10, 'ı'),
+        (0x11, 'ȷ'),
+        (0x12, '`'),
+        (0x13, '´'),
+        (0x14, 'ˇ'),
+        (0x15, '˘'),
+        (0x16, '¯'),
+        (0x17, '˚'),
+        (0x18, '¸'),
+        (0x19, 'ß'),
+        (0x1A, 'æ'),
+        (0x1B, 'œ'),
+        (0x1C, 'ø'),
+        (0x1D, 'Æ'),
+        (0x1E, 'Œ'),
+        (0x1F, 'Ø'),
+    ];
+    for &(b, c) in OT1_LOW {
+        map.insert(b, c);
+    }
+    for b in 0x20u8..=0x7Eu8 {
+        map.insert(b, b as char);
+    }
+    const OT1_PUNCT: &[(u8, char)] = &[
+        (0x22, '”'),
+        (0x27, '’'),
+        (0x3C, '¡'),
+        (0x3E, '¿'),
+        (0x5C, '“'),
+        (0x5E, 'ˆ'),
+        (0x5F, '˙'),
+        (0x60, '‘'),
+        (0x7B, '–'),
+        (0x7C, '—'),
+        (0x7D, '˝'),
+        (0x7E, '˜'),
+    ];
+    for &(b, c) in OT1_PUNCT {
+        map.insert(b, c);
+    }
+    map
+}
+
+fn standard_encoding_map() -> HashMap<u8, char> {
+    let mut map = win_ansi_map();
+    const STD_EXTRA: &[(u8, char)] = &[
+        (0x27, '’'),
+        (0x60, '‘'),
+        (0xA1, '¡'),
+        (0xA4, '⁄'),
+        (0xA9, '’'),
+        (0xAA, '“'),
+        (0xAB, '«'),
+        (0xAC, '‹'),
+        (0xAD, '›'),
+        (0xAE, '\u{FB01}'),
+        (0xAF, '\u{FB02}'),
+        (0xB1, '–'),
+        (0xB2, '†'),
+        (0xB3, '‡'),
+        (0xB4, '·'),
+        (0xB6, '¶'),
+        (0xB7, '•'),
+        (0xB8, '‚'),
+        (0xB9, '„'),
+        (0xBA, '”'),
+        (0xBB, '»'),
+        (0xBC, '…'),
+        (0xBD, '‰'),
+        (0xBF, '¿'),
+        (0xD0, '—'),
+        (0xE1, 'Æ'),
+        (0xF1, 'æ'),
+        (0xF5, 'ı'),
+        (0xF8, 'ø'),
+        (0xFA, 'œ'),
+        (0xFB, 'ß'),
+    ];
+    for &(b, c) in STD_EXTRA {
+        map.insert(b, c);
+    }
+    map
 }
 
 fn win_ansi_map() -> HashMap<u8, char> {
@@ -1652,11 +1872,151 @@ fn decode_pdf_text_string(doc: &Document, obj: &Object) -> Option<String> {
             units.push(u16::from_be_bytes([chunk[0], chunk[1]]));
         }
         String::from_utf16(&units).ok()
+    } else if bytes.starts_with(&[0xFF, 0xFE]) {
+        let mut units = Vec::with_capacity((bytes.len() - 2) / 2);
+        for chunk in bytes[2..].as_chunks::<2>().0 {
+            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        }
+        String::from_utf16(&units).ok()
     } else if let Ok(s) = std::str::from_utf8(&bytes) {
         Some(s.to_string())
     } else {
-        Some(bytes.iter().map(|&b| b as char).collect())
+        let win = win_ansi_map();
+        Some(
+            bytes
+                .iter()
+                .map(|&b| win.get(&b).copied().unwrap_or(b as char))
+                .collect(),
+        )
     }
+}
+
+pub(crate) fn sanitize_metadata_text(raw: &str, is_title: bool) -> Option<String> {
+    if raw.chars().any(|c| {
+        c == '\u{FFFD}'
+            || ((c as u32) < 0x20 && c != ' ' && c != '\t' && c != '\n' && c != '\r')
+            || ('\u{007F}'..='\u{009F}').contains(&c)
+    }) {
+        return None;
+    }
+
+    let cleaned = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    let lower = cleaned.to_ascii_lowercase();
+    if is_title {
+        const GENERIC_TITLES: &[&str] = &[
+            "untitled",
+            "untitled document",
+            "no title",
+            "document",
+            "microsoft word",
+            "writer",
+            "pages",
+            "powerpoint",
+        ];
+        if GENERIC_TITLES.contains(&lower.as_str())
+            || lower.ends_with(".pdf")
+            || lower.ends_with(".doc")
+            || lower.ends_with(".docx")
+            || lower.ends_with(".dvi")
+            || lower.ends_with(".tex")
+        {
+            return None;
+        }
+    }
+
+    let non_ws: Vec<char> = cleaned.chars().filter(|c| !c.is_whitespace()).collect();
+    if non_ws.is_empty() {
+        return None;
+    }
+    let latin1_mojibake = non_ws
+        .iter()
+        .filter(|&&c| ('\u{00A1}'..='\u{00FF}').contains(&c))
+        .count();
+    let weird_punct = non_ws
+        .iter()
+        .filter(|&&c| {
+            !c.is_alphanumeric()
+                && !matches!(
+                    c,
+                    '-' | '–' | '—' | '\'' | '’' | '"' | '“' | '”' | ':' | ';' | ',' | '.' | '&'
+                        | '!' | '?' | '(' | ')' | '+'
+                )
+        })
+        .count();
+
+    if latin1_mojibake * 4 > non_ws.len() || weird_punct * 4 > non_ws.len() {
+        return None;
+    }
+    if non_ws.len() >= 4 {
+        let letters = non_ws.iter().filter(|c| c.is_alphabetic()).count();
+        if letters * 2 < non_ws.len()
+            && non_ws.iter().filter(|c| c.is_alphanumeric()).count() * 2 < non_ws.len()
+        {
+            return None;
+        }
+        let ascii_alpha: Vec<char> = non_ws
+            .iter()
+            .copied()
+            .filter(|c| c.is_ascii_alphabetic())
+            .collect();
+        if ascii_alpha.len() >= 6 && ascii_alpha.len() * 2 >= non_ws.len() {
+            let vowels = ascii_alpha
+                .iter()
+                .filter(|c| matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y'))
+                .count();
+            if vowels == 0 {
+                return None;
+            }
+        }
+    }
+
+    Some(cleaned)
+}
+
+pub(crate) fn clean_human_title(raw: &str) -> String {
+    let mut normalized = raw.replace('_', " ").trim().to_string();
+    if !normalized.contains(' ') && normalized.contains('-') {
+        normalized = normalized.replace('-', " ");
+    }
+    let collapsed = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return "Untitled".to_string();
+    }
+
+    let has_lower = collapsed.chars().any(|c| c.is_lowercase());
+    let has_upper = collapsed.chars().any(|c| c.is_uppercase());
+    if has_lower && has_upper {
+        return collapsed;
+    }
+
+    const MINOR: &[&str] = &[
+        "a", "an", "and", "at", "but", "by", "for", "from", "in", "nor", "of", "on", "or", "the",
+        "to", "with",
+    ];
+    let words: Vec<&str> = collapsed.split(' ').collect();
+    let last_idx = words.len().saturating_sub(1);
+    let mut out = Vec::with_capacity(words.len());
+    for (idx, w) in words.iter().enumerate() {
+        let low = w.to_ascii_lowercase();
+        if idx > 0 && idx < last_idx && MINOR.contains(&low.as_str()) {
+            out.push(low);
+        } else {
+            let mut chars = low.chars();
+            let mut title_w = String::with_capacity(low.len());
+            if let Some(first) = chars.next() {
+                for up in first.to_uppercase() {
+                    title_w.push(up);
+                }
+                title_w.push_str(chars.as_str());
+            }
+            out.push(title_w);
+        }
+    }
+    out.join(" ")
 }
 
 #[cfg(test)]
@@ -1791,6 +2151,131 @@ mod tests {
         let raw = backend.extract_page_geometry(0)?;
         let joined: String = raw.spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(joined, "A B");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn tex_ot1_decodes_ligatures_quotes_and_dashes_cleanly() -> Result<()> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "KJHGFD+CMR10",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! { "F1" => font_id },
+        });
+        let bytes: Vec<u8> = vec![0x5C, b'N', b'e', b' ', b'i', b'n', 0x0D, b'u', b'e', b'n', b'c', b'e', b' ', 0x0C, b'r', b's', b't', b' ', 0x7C, b' ', 0x0B];
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 11.into()]),
+                Operation::new("Tm", vec![1.into(), 0.into(), 0.into(), 1.into(), 72.into(), 700.into()]),
+                Operation::new("Tj", vec![Object::string_literal(bytes)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode()?));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Contents" => content_id,
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+
+        let dir = std::env::temp_dir().join(format!("vellum_lopdf_ot1_{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let pdf_path = dir.join("self-reliance.pdf");
+        doc.save(&pdf_path)?;
+
+        let backend = LopdfBackend::open(&pdf_path)?;
+        let raw = backend.extract_page_geometry(0)?;
+        assert_eq!(raw.spans[0].text, "“Ne influence first — ff");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_sanitizer_and_encrypted_fallback_reject_mojibake_and_clean_slugs() -> Result<()> {
+        assert!(sanitize_metadata_text("àgÑBb..ìï*.=/...Ï_.N¸M...", true).is_none());
+        assert!(sanitize_metadata_text("¹{.³Ó®1È©æ.ö...", true).is_none());
+        assert!(sanitize_metadata_text("Untitled", true).is_none());
+        assert_eq!(
+            sanitize_metadata_text("  A Little Life  ", true).as_deref(),
+            Some("A Little Life")
+        );
+        assert_eq!(
+            clean_human_title("on-the-origin-of-species-charles-darwin"),
+            "On the Origin of Species Charles Darwin"
+        );
+        assert_eq!(clean_human_title("self-reliance"), "Self Reliance");
+        assert_eq!(clean_human_title("A Little Life "), "A Little Life");
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        let info_id = doc.add_object(dictionary! {
+            "Title" => Object::string_literal("àgÑBb..ìï*.=/...Ï_.N¸M"),
+        });
+        let encrypt_id = doc.add_object(dictionary! {
+            "Filter" => "Standard",
+            "V" => 4,
+            "R" => 4,
+            "Length" => 128,
+            "P" => -4,
+            "O" => Object::string_literal(&[0u8; 32][..]),
+            "U" => Object::string_literal(&[0u8; 32][..]),
+        });
+        doc.trailer.set("Root", catalog_id);
+        doc.trailer.set("Info", info_id);
+        doc.trailer.set("Encrypt", encrypt_id);
+
+        let dir = std::env::temp_dir().join(format!("vellum_lopdf_enc_{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let pdf_path = dir.join("the-count-of-monte-cristo.pdf");
+        doc.save(&pdf_path)?;
+
+        let backend = LopdfBackend::open(&pdf_path)?;
+        assert!(backend.decryption_failed());
+        let (title, author) = backend.extract_title_and_author("the-count-of-monte-cristo");
+        assert_eq!(title, "The Count of Monte Cristo");
+        assert!(author.is_none());
+        let raw = backend.extract_page_geometry(0)?;
+        assert!(raw.spans.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())

@@ -11,6 +11,7 @@ import 'package:vellum/src/core/theme/reader_theme.dart';
 import 'package:vellum/src/features/reader/pagination/models.dart';
 import 'package:vellum/src/features/reader/pagination/paginator.dart';
 import 'package:vellum/src/features/reader/selection/selection_resolver.dart';
+import 'package:vellum/src/rust/api/engine.dart' as rust_engine;
 import 'package:vellum/src/rust/api/library.dart' as rust_lib;
 import 'package:vellum/src/rust/storage/catalog.dart';
 import 'package:vellum/src/rust/storage/db.dart';
@@ -242,9 +243,22 @@ class ReaderController
     });
 
     final docsDir = await getApplicationDocumentsDirectory();
-    final bookDir = p.join(docsDir.path, 'books', arg.bookId);
-    final manifestJson =
-        await File(p.join(bookDir, 'manifest.json')).readAsString();
+    final booksRootDir = p.join(docsDir.path, 'books');
+    final bookDir = p.join(booksRootDir, arg.bookId);
+    final manifestFile = File(p.join(bookDir, 'manifest.json'));
+    if (!manifestFile.existsSync()) {
+      await rust_engine.ensureBookBundleReady(
+        bookId: arg.bookId,
+        booksRootDir: booksRootDir,
+      );
+    }
+    if (!manifestFile.existsSync()) {
+      throw StateError(
+        'This book\'s local PDF files are missing from app storage. '
+        'Remove it from your library and re-import the PDF.',
+      );
+    }
+    final manifestJson = await manifestFile.readAsString();
     final manifest = await _decodeManifestInIsolate(manifestJson);
 
     ReadingAnchor startAnchor = arg.initialAnchor ??

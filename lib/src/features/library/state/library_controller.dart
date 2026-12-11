@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -251,7 +252,20 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     final booksRootDir = p.join(docsDir.path, 'books');
     await Directory(booksRootDir).create(recursive: true);
 
+    List<rust_engine.RepairedBookTask> repairTasks = const [];
+    try {
+      repairTasks = await rust_engine.repairLibraryBundles(
+        booksRootDir: booksRootDir,
+      );
+    } catch (e, st) {
+      debugPrint('Vellum library bundle repair skipped: $e\n$st');
+    }
+
     final (books, shelves, annotations) = await _fetchCatalogSnapshot();
+    if (repairTasks.isNotEmpty) {
+      unawaited(_runPostRepairTasks(booksRootDir, repairTasks));
+    }
+
     return LibraryState(
       books: books,
       shelves: shelves,
@@ -367,22 +381,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
           _removeJob(jobId);
           _subscriptions.remove(sub);
           if (resolvedBookId.isNotEmpty) {
-            final bookDir = p.join(latest.booksRootDir, resolvedBookId);
-            final coverFile = File(p.join(bookDir, 'cover.jpg'));
-            final sourcePdf = p.join(bookDir, 'source.pdf');
-            if (!coverFile.existsSync() && File(sourcePdf).existsSync()) {
-              try {
-                await PdfRenderService.renderPageToFile(
-                  pdfPath: sourcePdf,
-                  pageIndex: 0,
-                  targetWidth: 300,
-                  outPath: coverFile.path,
-                  jpegQuality: 75,
-                );
-              } catch (e, st) {
-                debugPrint('Vellum cover render failed: $e\n$st');
-              }
-            }
+            await _ensureCoverExists(latest.booksRootDir, resolvedBookId);
           }
           await _cleanupTempPickerCache(path);
           await refreshBooks();
@@ -396,6 +395,49 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         },
       );
       _subscriptions.add(sub);
+    }
+  }
+
+  Future<void> _ensureCoverExists(String booksRootDir, String bookId) async {
+    final bookDir = p.join(booksRootDir, bookId);
+    final coverFile = File(p.join(bookDir, 'cover.jpg'));
+    final sourcePdf = p.join(bookDir, 'source.pdf');
+    if (coverFile.existsSync() || !File(sourcePdf).existsSync()) return;
+    try {
+      await PdfRenderService.renderPageToFile(
+        pdfPath: sourcePdf,
+        pageIndex: 0,
+        targetWidth: 300,
+        outPath: coverFile.path,
+        jpegQuality: 75,
+      );
+    } catch (e, st) {
+      debugPrint('Vellum cover render failed: $e\n$st');
+    }
+  }
+
+  Future<void> _runPostRepairTasks(
+    String booksRootDir,
+    List<rust_engine.RepairedBookTask> tasks,
+  ) async {
+    var generatedAnyCover = false;
+    for (final task in tasks) {
+      if (task.needsCover) {
+        await _ensureCoverExists(booksRootDir, task.bookId);
+        generatedAnyCover = true;
+      }
+      if (task.pendingOcrPages.isNotEmpty) {
+        ref.read(pendingOcrHookProvider)?.call(
+              task.bookId,
+              booksRootDir,
+              task.pendingOcrPages,
+            );
+      }
+    }
+    if (generatedAnyCover) {
+      imageCache.clear();
+      imageCache.clearLiveImages();
+      await refreshBooks();
     }
   }
 

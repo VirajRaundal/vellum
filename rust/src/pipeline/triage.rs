@@ -16,6 +16,34 @@ pub struct TriageMetrics {
     pub dict_hit_ratio: Option<f32>,
 }
 
+pub fn should_queue_ocr(
+    raw_page: &crate::model::RawPage,
+    decryption_failed: bool,
+    dict: &dyn WordDictionary,
+) -> bool {
+    if decryption_failed {
+        return true;
+    }
+    let total_img_area: f32 = raw_page.images.iter().map(|i| i.rect.area()).sum();
+    let effective_img_cov = raw_page.max_image_coverage.max(total_img_area.min(1.0));
+    let only_invisible = !raw_page.spans.is_empty() && raw_page.spans.iter().all(|s| s.is_invisible);
+    let triage = classify_page(&raw_page.spans, effective_img_cov, only_invisible, dict);
+    if matches!(
+        triage,
+        PageTriage::ScannedImageOnly
+            | PageTriage::CorruptedEncoding
+            | PageTriage::LowQualityEmbeddedOcr
+    ) {
+        return true;
+    }
+    let non_ws_chars: usize = raw_page
+        .spans
+        .iter()
+        .map(|s| s.text.chars().filter(|c| !c.is_whitespace()).count())
+        .sum();
+    non_ws_chars < 15 && (effective_img_cov >= 0.35 || raw_page.paths.len() >= 25)
+}
+
 pub fn classify_page(
     spans: &[RawTextSpan],
     max_image_coverage: f32,

@@ -122,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<RepairedBookTask> dco_decode_list_repaired_book_task(dynamic raw);
+
+  @protected
   List<ShelfSummary> dco_decode_list_shelf_summary(dynamic raw);
 
   @protected
@@ -148,6 +151,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  RepairedBookTask dco_decode_repaired_book_task(dynamic raw);
 
   @protected
   ShelfSummary dco_decode_shelf_summary(dynamic raw);
@@ -276,6 +282,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<RepairedBookTask> sse_decode_list_repaired_book_task(
+      SseDeserializer deserializer);
+
+  @protected
   List<ShelfSummary> sse_decode_list_shelf_summary(
       SseDeserializer deserializer);
 
@@ -305,6 +315,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  RepairedBookTask sse_decode_repaired_book_task(SseDeserializer deserializer);
 
   @protected
   ShelfSummary sse_decode_shelf_summary(SseDeserializer deserializer);
@@ -445,6 +458,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       Uint8List self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_repaired_book_task(
+      List<RepairedBookTask> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_shelf_summary(
       List<ShelfSummary> self, SseSerializer serializer);
 
@@ -475,6 +492,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_repaired_book_task(
+      RepairedBookTask self, SseSerializer serializer);
 
   @protected
   void sse_encode_shelf_summary(ShelfSummary self, SseSerializer serializer);
